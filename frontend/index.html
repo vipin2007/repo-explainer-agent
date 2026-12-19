@@ -77,8 +77,9 @@
       outline: none;
     }
     input:focus, select:focus { border-color: var(--accent); }
-    .repo-in { flex: 1; min-width: 240px; font-family: var(--mono); background: var(--bg); }
-    .ref-in { width: 112px; font-family: var(--mono); background: var(--bg); }
+    .cached-sel { min-width: 210px; max-width: 270px; font-family: var(--mono); background: var(--bg); }
+    .repo-in { flex: 1; min-width: 220px; font-family: var(--mono); background: var(--bg); }
+    .ref-in { width: 105px; font-family: var(--mono); background: var(--bg); }
     button { cursor: pointer; font-weight: 600; transition: border-color 0.14s ease, background 0.14s ease; }
     button:hover { border-color: var(--line-strong); }
     button.primary {
@@ -186,6 +187,14 @@
     }
     .files a { color: var(--accent); text-decoration: none; }
     .files a:hover { text-decoration: underline; }
+    .facts-list {
+      margin: 8px 0 0;
+      padding-left: 18px;
+      font-size: 12px;
+      color: var(--muted);
+      display: grid;
+      gap: 4px;
+    }
 
     .foot {
       display: flex;
@@ -233,18 +242,22 @@
       <div class="brand">
         <span class="brand-dot" aria-hidden="true"></span>
         <span class="brand-name">Repo Explainer</span>
-        <span class="brand-tag">Interactive repository architecture &amp; flow map</span>
+        <span class="brand-tag">Interactive repository architecture &amp; code graph</span>
       </div>
       <div class="top-actions">
         <button id="backBtn" class="chip-btn" type="button" style="display:none;">&larr; Back</button>
         <button id="homeBtn" class="chip-btn" type="button" style="display:none;">Full Map</button>
         <button id="summaryBtn" class="chip-btn" type="button">Overview</button>
+        <button id="graphBtn" class="chip-btn" type="button">Code Graph</button>
         <button id="mermaidBtn" class="chip-btn" type="button">Mermaid</button>
         <button id="askToggleBtn" class="chip-btn" type="button">Ask</button>
       </div>
     </header>
 
     <form class="query-bar" id="repoForm">
+      <select id="cachedSelect" class="cached-sel" title="Previously explained cached repositories">
+        <option value="">Cached repos (none yet)</option>
+      </select>
       <input id="repoInput" class="repo-in" type="text" value="vipin2007/repo-explainer-agent" placeholder="owner/repo, GitHub URL, or local path" />
       <input id="refInput" class="ref-in" type="text" placeholder="branch / ref" />
       <select id="layerSelect" title="Filter by architectural layer">
@@ -255,6 +268,7 @@
       </select>
       <button id="dryRunBtn" type="button">Dry Run</button>
       <button id="generateBtn" class="primary" type="submit">Explain Repo</button>
+      <button id="clearCacheBtn" class="chip-btn" type="button" title="Clear cached repo &amp; code graph">Clear Cache</button>
     </form>
 
     <section class="canvas">
@@ -290,6 +304,8 @@
           <div class="card-box">
             <h3>Matched Files</h3>
             <ul class="files" id="drillFiles"></ul>
+            <h3 style="margin-top:12px;">Code Graph Notes</h3>
+            <ul class="facts-list" id="drillFacts"></ul>
           </div>
           <div class="card-box">
             <h3>Connected Flow</h3>
