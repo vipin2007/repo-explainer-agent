@@ -2,224 +2,156 @@ const state = {
   data: null,
   selectedComponent: null,
   activeTab: "overview",
+  focusMode: "default", // default | left-focus | center-focus | right-focus
+  shrunk: { left: false, center: false, right: false },
   history: [],
   historyIndex: -1,
-  panelMode: "default", // default | left-expanded | right-expanded | both-balanced
-  leftCollapsed: false,
-  rightCollapsed: false,
 };
 
 const el = (id) => document.getElementById(id);
 
 function syncBackButton() {
-  const btn = el("backBtn");
-  if (!btn) return;
-  btn.disabled = state.historyIndex <= 0;
+  el("backBtn").disabled = state.historyIndex <= 0;
 }
 
 function recordHistory(entry) {
-  const current = state.history[state.historyIndex];
-  const serialized = JSON.stringify(entry);
-  if (current && JSON.stringify(current) === serialized) return;
+  const prev = state.history[state.historyIndex];
+  const snap = JSON.stringify(entry);
+  if (prev && JSON.stringify(prev) === snap) return;
   state.history = state.history.slice(0, state.historyIndex + 1);
   state.history.push(entry);
   state.historyIndex = state.history.length - 1;
   syncBackButton();
 }
 
-function applyPanelLayout() {
-  const grid = el("workspaceGrid");
-  const left = el("leftPanel");
-  const right = el("rightPanel");
-  grid.classList.remove("left-expanded", "right-expanded", "both-balanced");
+function applyPanels() {
+  const grid = el("blueprintGrid");
+  grid.classList.remove("left-focus", "center-focus", "right-focus");
+  if (state.focusMode !== "default") grid.classList.add(state.focusMode);
 
-  if (state.panelMode === "left-expanded") grid.classList.add("left-expanded");
-  if (state.panelMode === "right-expanded") grid.classList.add("right-expanded");
-  if (state.panelMode === "both-balanced") grid.classList.add("both-balanced");
-
-  left.classList.toggle("collapsed", state.leftCollapsed);
-  right.classList.toggle("collapsed", state.rightCollapsed);
-
-  el("leftExpandBtn").textContent = state.panelMode === "left-expanded" ? "Restore" : "Expand";
-  el("rightExpandBtn").textContent = state.panelMode === "right-expanded" ? "Restore" : "Expand";
-  el("leftToggleBtn").textContent = state.leftCollapsed ? "Open" : "Shrink";
-  el("rightToggleBtn").textContent = state.rightCollapsed ? "Open" : "Shrink";
+  for (const key of ["left", "center", "right"]) {
+    const panel = el(`${key}Panel`);
+    panel.classList.toggle("shrunk", state.shrunk[key]);
+    el(`${key}ShrinkBtn`).textContent = state.shrunk[key] ? "Open" : "Shrink";
+  }
+  el("leftExpandBtn").textContent = state.focusMode === "left-focus" ? "Restore" : "Expand";
+  el("centerExpandBtn").textContent = state.focusMode === "center-focus" ? "Restore" : "Expand";
+  el("rightExpandBtn").textContent = state.focusMode === "right-focus" ? "Restore" : "Expand";
 }
 
-function setPipelineStatus(statusText, isDryRun = false) {
+function setNodeStatuses(label, dryRun = false) {
   const nodes = ["discover", "profile", "summarize", "render", "verify"];
-  nodes.forEach((n, idx) => {
-    const target = el(`node-${n}`);
-    if (!target) return;
-    if (isDryRun && idx >= 2) {
-      target.textContent = "Skipped (dry-run)";
-    } else {
-      target.textContent = statusText;
-    }
+  nodes.forEach((n, i) => {
+    const nodeEl = el(`st-${n}`);
+    if (!nodeEl) return;
+    nodeEl.textContent = dryRun && i >= 2 ? "Skipped (dry-run)" : label;
   });
 }
 
-function buildMermaidFromData(data) {
-  const comps = data.components || [];
+function syncActiveTabUI() {
+  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.activeTab));
+  document.querySelectorAll(".doc-card").forEach((c) => c.classList.toggle("active", c.dataset.tab === state.activeTab));
+  document.querySelectorAll(".node-box").forEach((n) => n.classList.toggle("active", n.dataset.tab === state.activeTab));
+}
+
+function buildMermaid(data) {
+  if (state.activeTab === "flows") {
+    return [
+      "sequenceDiagram",
+      "  participant Client",
+      "  participant Controller",
+      "  participant Service",
+      "  participant Repository",
+      "  Client->>Controller: Request",
+      "  Controller->>Service: Delegate",
+      "  Service->>Repository: Query",
+      "  Repository-->>Client: Response",
+    ].join("\n");
+  }
+  const comps = data?.components || [];
   if (!comps.length) {
     return `flowchart LR
-  Discover[discover] --> Profile[profile]
-  Profile --> Summarize[summarize]
-  Summarize --> Render[render]
-  Render --> Verify[verify]`;
+  D[1. DISCOVER] --> P[2. PROFILE]
+  P --> S[3. SUMMARIZE]
+  S --> R[4. RENDER]
+  R --> V[5. VERIFY]`;
   }
   const lines = ["flowchart LR"];
-  const ids = comps.map((_, i) => `C${i}`);
   comps.forEach((c, i) => {
-    const safeLabel = String(c.name || `Comp ${i}`).replace(/["\[\]]/g, "");
-    lines.push(`  ${ids[i]}["${safeLabel}"]`);
+    const label = String(c.name || `Comp ${i + 1}`).replace(/["\[\]]/g, "");
+    lines.push(`  N${i}["${label}"]`);
+    if (i > 0) lines.push(`  N${i - 1} --> N${i}`);
   });
-  for (let i = 0; i < ids.length - 1; i++) {
-    lines.push(`  ${ids[i]} --> ${ids[i + 1]}`);
-  }
   return lines.join("\n");
 }
 
-async function renderMermaid(definition) {
+async function renderDiagramAndDoc() {
+  syncActiveTabUI();
+  const data = state.data || {};
   const box = el("mermaidDiagram");
-  if (!box) return;
+  const def = buildMermaid(data);
   box.removeAttribute("data-processed");
-  box.textContent = definition;
+  box.textContent = def;
   if (window.__mermaid) {
     try {
-      const id = `mmd-${Date.now()}`;
-      const { svg } = await window.__mermaid.render(id, definition);
+      const { svg } = await window.__mermaid.render(`mmd-${Date.now()}`, def);
       box.innerHTML = svg;
     } catch {
-      box.textContent = definition;
+      box.textContent = def;
     }
   }
+
+  const comps = data.components || [];
+  const gaps = data.gaps || [];
+  const steps = data.walkthrough || [];
+  const tabMap = {
+    overview: `${data.repo || "Repository"}\n\n${data.overview || ""}\n\nWalkthrough:\n${steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}`,
+    architecture: `ARCHITECTURE.md\n\nLayers profiled: controller / service / repository\nComponents: ${comps.map((c) => c.name).join(", ") || "none"}`,
+    flows: `FLOWS.md\n\nEndpoint sequence flow across controller, service, and repository layers.`,
+    code: `CODE_EXPLAINED.md\n\n${comps.map((c) => `- ${c.name}: ${c.summary || ""}`).join("\n") || "No components."}`,
+    glossary: `GLOSSARY.md\n\n- discover: repo walk & layer classification\n- profile: deterministic pom.xml & call edges\n- summarize: batched LLM digests + hash cache\n- verify: grounding & Mermaid checks`,
+    verify: `Verify & Gaps\n\nStatus: ${data.verification_status || "checked"}\nGaps: ${gaps.length ? gaps.join("; ") : "none"}`,
+  };
+  el("docViewer").textContent = tabMap[state.activeTab] || tabMap.overview;
 }
 
 function renderComponents(components) {
   const list = el("componentsList");
   list.innerHTML = "";
   const layer = el("layerSelect").value;
-  const filtered = layer
+  const items = layer
     ? components.filter((c) => JSON.stringify(c).toLowerCase().includes(layer))
     : components;
-
-  if (!filtered.length) {
-    list.innerHTML = `<div class="muted">No components match the current filter.</div>`;
+  if (!items.length) {
+    list.innerHTML = `<div class="kv">No components for this filter.</div>`;
     return;
   }
-
-  filtered.forEach((comp, idx) => {
-    const item = document.createElement("div");
-    item.className = "comp-item" + (state.selectedComponent?.name === comp.name ? " selected" : "");
-    const files = (comp.files || []).join(", ") || "n/a";
-    item.innerHTML = `
-      <div class="comp-title">${comp.name || `Component ${idx + 1}`}</div>
-      <div class="comp-sub">${comp.summary || ""}</div>
-      <div class="comp-sub"><code>${files}</code></div>
-    `;
-    item.addEventListener("click", () => {
-      state.selectedComponent = comp;
+  items.forEach((c, i) => {
+    const div = document.createElement("div");
+    div.className = "doc-card" + (state.selectedComponent?.name === c.name ? " active" : "");
+    div.innerHTML = `<div class="doc-name">${c.name || `Component ${i + 1}`}</div><div class="doc-desc">${c.summary || ""}</div>`;
+    div.addEventListener("click", () => {
+      state.selectedComponent = c;
       renderComponents(components);
       recordHistory({
         repo: el("repoInput").value.trim(),
         ref: el("refInput").value.trim(),
         tab: state.activeTab,
-        component: comp.name || null,
+        component: c.name || null,
         data: state.data,
       });
     });
-    list.appendChild(item);
+    list.appendChild(div);
   });
-}
-
-async function renderTabContent() {
-  const data = state.data;
-  const container = el("tabContent");
-  if (!data) return;
-
-  const repo = data.repo || el("repoInput").value.trim();
-  const overview = data.overview || "";
-  const steps = data.walkthrough || [];
-  const comps = data.components || [];
-
-  if (state.activeTab === "overview") {
-    container.innerHTML = `
-      <h2>${repo} — Overview</h2>
-      <p class="muted">${overview}</p>
-      <div class="diagram-box"><pre class="mermaid" id="mermaidDiagram"></pre></div>
-      <h3>Layer & Execution Walkthrough</h3>
-      <ol class="walkthrough">${steps.map((s) => `<li>${s}</li>`).join("")}</ol>
-    `;
-    await renderMermaid(buildMermaidFromData(data));
-  } else if (state.activeTab === "architecture") {
-    container.innerHTML = `
-      <h2>ARCHITECTURE.md</h2>
-      <p class="muted">Deterministic layer profiling + Mermaid component graph.</p>
-      <div class="diagram-box"><pre class="mermaid" id="mermaidDiagram"></pre></div>
-    `;
-    await renderMermaid(buildMermaidFromData(data));
-  } else if (state.activeTab === "flows") {
-    const seq = [
-      "sequenceDiagram",
-      "  participant Client",
-      "  participant Controller",
-      "  participant Service",
-      "  participant Repository",
-      "  Client->>Controller: HTTP Request",
-      "  Controller->>Service: Delegate",
-      "  Service->>Repository: Query / Persist",
-      "  Repository-->>Client: Response",
-    ].join("\n");
-    container.innerHTML = `
-      <h2>FLOWS.md</h2>
-      <p class="muted">Request sequence flow across layers.</p>
-      <div class="diagram-box"><pre class="mermaid" id="mermaidDiagram"></pre></div>
-    `;
-    await renderMermaid(seq);
-  } else if (state.activeTab === "code") {
-    container.innerHTML = `
-      <h2>CODE_EXPLAINED.md</h2>
-      <div class="comp-list">
-        ${comps.map((c) => `<div class="comp-item"><div class="comp-title">${c.name}</div><div class="comp-sub">${c.summary || ""}</div></div>`).join("")}
-      </div>
-    `;
-  } else if (state.activeTab === "glossary") {
-    container.innerHTML = `
-      <h2>GLOSSARY.md</h2>
-      <ul class="walkthrough">
-        <li><strong>discover</strong>: Walks local/GitHub repo and classifies Java/Spring Boot files.</li>
-        <li><strong>profile</strong>: Deterministic parser for <code>pom.xml</code>, endpoints, and call edges.</li>
-        <li><strong>summarize</strong>: Batched LLM digests with file-hash caching and token caps.</li>
-        <li><strong>verify</strong>: Cross-checks symbols, Mermaid syntax, and unsupported claims.</li>
-      </ul>
-    `;
-  } else if (state.activeTab === "verify") {
-    const gaps = data.gaps || [];
-    container.innerHTML = `
-      <h2>Verify & Gaps Report</h2>
-      <p class="muted">Verification status: <code>${data.verification_status || "checked"}</code></p>
-      <p class="muted">${gaps.length ? gaps.join("<br/>") : "No ungrounded symbol claims or gaps reported."}</p>
-    `;
-  }
-}
-
-function openSummaryDrawer(title, body) {
-  el("summaryTitle").textContent = title;
-  el("summaryBody").textContent = body;
-  el("summaryDrawer").classList.add("open");
 }
 
 async function runExplain(dryRun = false, pushHistory = true) {
   const repo = el("repoInput").value.trim();
   const ref = el("refInput").value.trim();
   if (!repo) return;
-
-  el("statusPill").textContent = dryRun ? "Dry-running..." : "Analyzing...";
-  el("statusPill").className = "pill warn";
-  el("repoPill").textContent = `repo: ${repo}${ref ? `@${ref}` : ""}`;
-  setPipelineStatus("Running...", dryRun);
-
+  el("heroRepo").textContent = repo;
+  el("statusLine").textContent = `Status: ${dryRun ? "Dry-running..." : "Analyzing..."}`;
+  setNodeStatuses("Running...", dryRun);
   try {
     const res = await fetch("/api/explain", {
       method: "POST",
@@ -230,16 +162,12 @@ async function runExplain(dryRun = false, pushHistory = true) {
     const data = await res.json();
     state.data = data;
     state.selectedComponent = (data.components && data.components[0]) || null;
-
-    el("statusPill").textContent = dryRun ? "Dry-Run Complete" : "Completed";
-    el("statusPill").className = "pill ok";
-    el("modePill").textContent = `engine: ${data.engine || "5-node"}`;
-    el("tokenPill").textContent = `tokens: ${data.estimated_tokens ?? "logged"}`;
-    setPipelineStatus("Done", dryRun);
-
+    el("statusLine").textContent = `Status: ${dryRun ? "Dry-Run Complete" : "Completed"}`;
+    el("tokenLine").textContent = `Tokens: ${data.estimated_tokens ?? "logged"}`;
+    el("verifyLine").textContent = `Verify: ${data.verification_status || "passed"}`;
+    setNodeStatuses("Done", dryRun);
     renderComponents(data.components || []);
-    await renderTabContent();
-
+    await renderDiagramAndDoc();
     if (pushHistory) {
       recordHistory({
         repo,
@@ -250,27 +178,18 @@ async function runExplain(dryRun = false, pushHistory = true) {
       });
     }
   } catch (err) {
-    el("statusPill").textContent = "Error";
-    el("statusPill").className = "pill";
-    setPipelineStatus("Check logs", dryRun);
-    el("tabContent").innerHTML = `<h2>Run Failed</h2><p class="muted">${err.message}</p>`;
+    el("statusLine").textContent = `Status: Error (${err.message})`;
+    setNodeStatuses("Check logs", dryRun);
   }
 }
 
-async function askAiExplanation(mode) {
+async function runAiAction(mode) {
   const repo = el("repoInput").value.trim();
   if (!repo) return;
-  const target = state.selectedComponent?.name || "entire repository";
-  const question =
-    mode === "summary"
-      ? `Provide a concise executive summary of the ${repo} project, its architecture, key modules, and main risks.`
-      : `Explain ${target} in ${repo} with AI: responsibilities, request/data flow, dependencies, and edge cases.`;
-
-  openSummaryDrawer(
-    mode === "summary" ? `Project Summary — ${repo}` : `Explain with AI — ${target}`,
-    "Generating grounded AI response..."
-  );
-
+  const target = state.selectedComponent?.name || "entire project";
+  const drawer = el("aiDrawer");
+  drawer.classList.add("open");
+  drawer.textContent = mode === "summary" ? `Summarizing ${repo}...` : `Explaining ${target} with AI...`;
   try {
     const res = await fetch("/api/ask", {
       method: "POST",
@@ -278,17 +197,16 @@ async function askAiExplanation(mode) {
       body: JSON.stringify({
         repo,
         component: mode === "summary" ? null : state.selectedComponent?.name || null,
-        question,
+        question:
+          mode === "summary"
+            ? `Give a concise executive summary of ${repo}, its layers, modules, and risks.`
+            : `Explain ${target} in ${repo}: responsibilities, data flow, dependencies, and edge cases.`,
       }),
     });
     const data = await res.json();
-    const answer = data.answer || state.data?.overview || JSON.stringify(data, null, 2);
-    openSummaryDrawer(
-      mode === "summary" ? `Project Summary — ${repo}` : `Explain with AI — ${target}`,
-      answer
-    );
+    drawer.textContent = data.answer || JSON.stringify(data, null, 2);
   } catch (err) {
-    openSummaryDrawer("AI Request Failed", `Error: ${err.message}`);
+    drawer.textContent = `Error: ${err.message}`;
   }
 }
 
@@ -313,61 +231,29 @@ async function askQuestion() {
   }
 }
 
-el("backBtn").addEventListener("click", async () => {
-  if (state.historyIndex <= 0) return;
-  state.historyIndex -= 1;
-  const prev = state.history[state.historyIndex];
-  el("repoInput").value = prev.repo || "";
-  el("refInput").value = prev.ref || "";
-  state.activeTab = prev.tab || "overview";
-  state.data = prev.data || null;
-  const comps = state.data?.components || [];
-  state.selectedComponent = comps.find((c) => c.name === prev.component) || comps[0] || null;
+for (const panel of ["left", "center", "right"]) {
+  el(`${panel}ExpandBtn`).addEventListener("click", () => {
+    state.shrunk[panel] = false;
+    const mode = `${panel}-focus`;
+    state.focusMode = state.focusMode === mode ? "default" : mode;
+    applyPanels();
+  });
+  el(`${panel}ShrinkBtn`).addEventListener("click", () => {
+    state.shrunk[panel] = !state.shrunk[panel];
+    applyPanels();
+  });
+}
 
-  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === state.activeTab));
-  el("repoPill").textContent = `repo: ${prev.repo || "—"}${prev.ref ? `@${prev.ref}` : ""}`;
-  renderComponents(comps);
-  await renderTabContent();
-  syncBackButton();
-});
-
-el("explainAiBtn").addEventListener("click", () => askAiExplanation("explain"));
-el("summaryBtn").addEventListener("click", () => askAiExplanation("summary"));
-el("closeSummaryBtn").addEventListener("click", () => el("summaryDrawer").classList.remove("open"));
-
-el("leftExpandBtn").addEventListener("click", () => {
-  state.leftCollapsed = false;
-  state.panelMode = state.panelMode === "left-expanded" ? "default" : "left-expanded";
-  applyPanelLayout();
-});
-el("rightExpandBtn").addEventListener("click", () => {
-  state.rightCollapsed = false;
-  state.panelMode = state.panelMode === "right-expanded" ? "default" : "right-expanded";
-  applyPanelLayout();
-});
-el("leftToggleBtn").addEventListener("click", () => {
-  state.leftCollapsed = !state.leftCollapsed;
-  if (!state.leftCollapsed && state.rightCollapsed) state.panelMode = "left-expanded";
-  applyPanelLayout();
-});
-el("rightToggleBtn").addEventListener("click", () => {
-  state.rightCollapsed = !state.rightCollapsed;
-  if (!state.rightCollapsed && state.leftCollapsed) state.panelMode = "right-expanded";
-  applyPanelLayout();
-});
 el("resetPanelsBtn").addEventListener("click", () => {
-  state.panelMode = "default";
-  state.leftCollapsed = false;
-  state.rightCollapsed = false;
-  applyPanelLayout();
+  state.focusMode = "default";
+  state.shrunk = { left: false, center: false, right: false };
+  applyPanels();
 });
 
-document.querySelectorAll(".tab").forEach((btn) => {
-  btn.addEventListener("click", async () => {
-    document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
-    btn.classList.add("active");
-    state.activeTab = btn.dataset.tab;
-    await renderTabContent();
+document.querySelectorAll("[data-tab]").forEach((node) => {
+  node.addEventListener("click", async () => {
+    state.activeTab = node.dataset.tab;
+    await renderDiagramAndDoc();
     if (state.data) {
       recordHistory({
         repo: el("repoInput").value.trim(),
@@ -380,13 +266,30 @@ document.querySelectorAll(".tab").forEach((btn) => {
   });
 });
 
+el("backBtn").addEventListener("click", async () => {
+  if (state.historyIndex <= 0) return;
+  state.historyIndex -= 1;
+  const prev = state.history[state.historyIndex];
+  el("repoInput").value = prev.repo || "";
+  el("refInput").value = prev.ref || "";
+  state.activeTab = prev.tab || "overview";
+  state.data = prev.data || null;
+  const comps = state.data?.components || [];
+  state.selectedComponent = comps.find((c) => c.name === prev.component) || comps[0] || null;
+  renderComponents(comps);
+  await renderDiagramAndDoc();
+  syncBackButton();
+});
+
 el("explainBtn").addEventListener("click", () => runExplain(false, true));
 el("dryRunBtn").addEventListener("click", () => runExplain(true, true));
+el("explainAiBtn").addEventListener("click", () => runAiAction("explain"));
+el("summaryBtn").addEventListener("click", () => runAiAction("summary"));
 el("layerSelect").addEventListener("change", () => {
   if (state.data) renderComponents(state.data.components || []);
 });
 el("askBtn").addEventListener("click", askQuestion);
 
-applyPanelLayout();
+applyPanels();
 syncBackButton();
 runExplain(false, true);
