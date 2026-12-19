@@ -63,6 +63,7 @@ def _parse_layer(raw: str | None) -> FileLayer | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="5-node Gemini Repo Explainer Agent CLI")
     parser.add_argument("--repo", required=True, help="Local path or GitHub repo URL/slug")
+    parser.add_argument("--ref", default=None, help="Git branch, tag, or ref for GitHub clones")
     parser.add_argument("--out", default="docs", help="Output docs directory (default: docs)")
     parser.add_argument("--layer", choices=["controller", "service", "repository"], default=None)
     parser.add_argument("--dry-run", action="store_true", help="Estimate files/tokens and write nothing")
@@ -88,6 +89,7 @@ def main(argv: list[str] | None = None) -> int:
             repo_root = clone_github_repo(
                 args.repo,
                 github_token=(os.getenv("GITHUB_TOKEN") or "").strip() or None,
+                ref=args.ref,
                 dest_parent=temp_parent,
             )
 
