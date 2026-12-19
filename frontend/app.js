@@ -1,10 +1,12 @@
 const state = {
   data: null,
   stages: [],
-  activeNodeId: null, // null = full repo diagram; stage id = dug-down flow
+  activeNodeId: null,
+  wikiTab: "overview",
+  layout: "split", // split | diagram-full | wiki-full
   mermaidSource: "",
   zoom: 1,
-  history: [{ nodeId: null }],
+  history: [{ nodeId: null, wikiTab: "overview" }],
   historyIndex: 0,
 };
 
@@ -18,11 +20,27 @@ function sanitize(text, max = 28) {
     .slice(0, max);
 }
 
+function githubBlobUrl(repoSpec, filePath, ref) {
+  const cleaned = String(repoSpec || "").trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
+  if (!cleaned.includes("/")) return null;
+  const branch = (ref || "main").trim();
+  return `https://github.com/${cleaned}/blob/${encodeURIComponent(branch)}/${filePath}`;
+}
+
 function syncNav() {
   const drilled = state.activeNodeId !== null;
   el("backBtn").style.display = drilled ? "inline-block" : "none";
   el("homeBtn").style.display = drilled ? "inline-block" : "none";
   el("backBtn").disabled = state.historyIndex <= 0;
+}
+
+function applyLayout() {
+  const ws = el("workspace");
+  ws.classList.remove("diagram-full", "wiki-full");
+  if (state.layout === "diagram-full") ws.classList.add("diagram-full");
+  if (state.layout === "wiki-full") ws.classList.add("wiki-full");
+  el("focusDiagramBtn").classList.toggle("active-mode", state.layout === "diagram-full");
+  el("focusWikiBtn").classList.toggle("active-mode", state.layout === "wiki-full");
 }
 
 function setZoom(val) {
@@ -95,6 +113,83 @@ async function renderMermaid(targetId, definition) {
   }
 }
 
+function buildWikiMarkdown() {
+  const data = state.data || {};
+  const repo = data.repo || "repository";
+  const comps = data.components || [];
+  const gaps = data.gaps || [];
+  const steps = data.walkthrough || [];
+
+  if (state.wikiTab === "architecture") {
+    return [
+      `# ARCHITECTURE.md — ${repo}`,
+      "",
+      ...state.stages.map((s) => `- ${s.name}: ${s.files.length} file(s) [${s.roles.join(", ") || "general"}]`),
+    ].join("\n");
+  }
+  if (state.wikiTab === "flows") {
+    return [
+      `# FLOWS.md — ${repo}`,
+      "",
+      ...state.stages.map((s, i) => `${i + 1}. ${s.name} -> ${s.nextId ? state.stages[i + 1].name : "Exit"}`),
+    ].join("\n");
+  }
+  if (state.wikiTab === "code") {
+    return [
+      `# CODE_EXPLAINED.md — ${repo}`,
+      "",
+      ...comps.map((c) => `## ${c.name}\n${c.summary || ""}\nFiles: ${(c.files || []).slice(0, 6).join(", ")}`),
+    ].join("\n\n");
+  }
+  if (state.wikiTab === "verify") {
+    return [
+      `# Verification — ${repo}`,
+      `Status: ${data.verification_status || "checked"}`,
+      `Gaps: ${gaps.length ? gaps.join("; ") : "none"}`,
+    ].join("\n");
+  }
+  return [
+    `# OVERVIEW.md — ${repo}`,
+    "",
+    data.overview || "No overview generated yet.",
+    "",
+    ...(steps.length ? ["## Walkthrough", ...steps.map((s, i) => `${i + 1}. ${s}`)] : []),
+  ].join("\n");
+}
+
+function renderWiki() {
+  document.querySelectorAll(".wiki-tab").forEach((b) => b.classList.toggle("active", b.dataset.wiki === state.wikiTab));
+  el("wikiProse").textContent = buildWikiMarkdown();
+
+  const repo = el("repoInput").value.trim();
+  const ref = el("refInput").value.trim();
+  const list = el("componentsList");
+  list.innerHTML = "";
+  const comps = state.data?.components || [];
+  if (!comps.length) {
+    list.innerHTML = `<div class="comp-row"><span>No components indexed</span></div>`;
+    return;
+  }
+  comps.forEach((c, idx) => {
+    const row = document.createElement("div");
+    row.className = "comp-row";
+    const firstFile = (c.files || [])[0];
+    const url = firstFile ? githubBlobUrl(repo, firstFile, ref) : null;
+    row.innerHTML = `
+      <span>${c.name || `Comp ${idx + 1}`} (${(c.files || []).length})</span>
+      <span>
+        <button type="button" data-idx="${idx}">Focus</button>
+        ${url ? `<a href="${url}" target="_blank" rel="noreferrer" style="margin-left:6px;font-size:11px;">GitHub</a>` : ""}
+      </span>
+    `;
+    row.querySelector("button")?.addEventListener("click", () => {
+      const stage = state.stages[idx % Math.max(1, state.stages.length)];
+      if (stage) digIntoNode(stage.id, true);
+    });
+    list.appendChild(row);
+  });
+}
+
 function renderStageStrip() {
   const strip = el("stageStrip");
   strip.innerHTML = "";
@@ -119,8 +214,16 @@ async function renderDrill() {
   el("drillTitle").textContent = `${st.name} — ${st.files.length} file(s)`;
   el("prevNodeBtn").disabled = !st.prevId;
   el("nextNodeBtn").disabled = !st.nextId;
+
+  const repo = el("repoInput").value.trim();
+  const ref = el("refInput").value.trim();
   el("drillFiles").innerHTML = st.files.length
-    ? st.files.slice(0, 25).map((f) => `<li>${f}</li>`).join("")
+    ? st.files.slice(0, 25).map((f) => {
+        const url = githubBlobUrl(repo, f, ref);
+        return url
+          ? `<li><a href="${url}" target="_blank" rel="noreferrer">${f}</a></li>`
+          : `<li>${f}</li>`;
+      }).join("")
     : "<li>No files in this node.</li>";
   await renderMermaid("drillMermaid", st.mermaid);
 }
@@ -129,9 +232,9 @@ async function digIntoNode(nodeId, push = true) {
   state.activeNodeId = nodeId;
   if (push) {
     const prev = state.history[state.historyIndex];
-    if (!prev || prev.nodeId !== nodeId) {
+    if (!prev || prev.nodeId !== nodeId || prev.wikiTab !== state.wikiTab) {
       state.history = state.history.slice(0, state.historyIndex + 1);
-      state.history.push({ nodeId });
+      state.history.push({ nodeId, wikiTab: state.wikiTab });
       state.historyIndex = state.history.length - 1;
     }
   }
@@ -146,7 +249,7 @@ async function goMain(push = true) {
     const prev = state.history[state.historyIndex];
     if (!prev || prev.nodeId !== null) {
       state.history = state.history.slice(0, state.historyIndex + 1);
-      state.history.push({ nodeId: null });
+      state.history.push({ nodeId: null, wikiTab: state.wikiTab });
       state.historyIndex = state.history.length - 1;
     }
   }
@@ -183,6 +286,7 @@ async function generateDiagram(dryRun = false) {
     state.mermaidSource = lines.join("\n");
     await renderMermaid("mermaidDiagram", state.mermaidSource);
     renderStageStrip();
+    renderWiki();
     await renderDrill();
 
     el("statusText").textContent = `${data.source || "ok"} · verify=${data.verification_status || "passed"}`;
@@ -195,9 +299,7 @@ async function generateDiagram(dryRun = false) {
 async function runAi(mode) {
   const repo = el("repoInput").value.trim();
   const st = state.stages.find((s) => s.id === state.activeNodeId);
-  el("aiPanel").classList.add("open");
-  el("aiPanelTitle").textContent = mode === "summary" ? `Summary — ${repo}` : `Explain AI — ${st ? st.name : repo}`;
-  el("aiOutput").textContent = "loading...";
+  el("answerBox").textContent = "loading...";
   try {
     const res = await fetch("/api/ask", {
       method: "POST",
@@ -211,9 +313,9 @@ async function runAi(mode) {
       }),
     });
     const data = await res.json();
-    el("aiOutput").textContent = data.answer || JSON.stringify(data, null, 2);
+    el("answerBox").textContent = data.answer || JSON.stringify(data, null, 2);
   } catch (err) {
-    el("aiOutput").textContent = `Error: ${err.message}`;
+    el("answerBox").textContent = `Error: ${err.message}`;
   }
 }
 
@@ -222,8 +324,7 @@ async function askQuestion() {
   if (!q) return;
   const repo = el("repoInput").value.trim();
   const st = state.stages.find((s) => s.id === state.activeNodeId);
-  el("aiPanel").classList.add("open");
-  el("aiOutput").textContent = "asking...";
+  el("answerBox").textContent = "asking...";
   try {
     const res = await fetch("/api/ask", {
       method: "POST",
@@ -231,9 +332,9 @@ async function askQuestion() {
       body: JSON.stringify({ repo, component: st?.name || null, question: q }),
     });
     const data = await res.json();
-    el("aiOutput").textContent = data.answer || JSON.stringify(data, null, 2);
+    el("answerBox").textContent = data.answer || JSON.stringify(data, null, 2);
   } catch (err) {
-    el("aiOutput").textContent = `Error: ${err.message}`;
+    el("answerBox").textContent = `Error: ${err.message}`;
   }
 }
 
@@ -244,10 +345,23 @@ el("zoomInBtn").addEventListener("click", () => setZoom(state.zoom + 0.15));
 el("zoomOutBtn").addEventListener("click", () => setZoom(state.zoom - 0.15));
 el("zoomResetBtn").addEventListener("click", () => setZoom(1));
 
+el("focusDiagramBtn").addEventListener("click", () => {
+  state.layout = state.layout === "diagram-full" ? "split" : "diagram-full";
+  applyLayout();
+});
+el("focusWikiBtn").addEventListener("click", () => {
+  state.layout = state.layout === "wiki-full" ? "split" : "wiki-full";
+  applyLayout();
+});
+
 el("copyCodeBtn").addEventListener("click", async () => {
   if (!state.mermaidSource) return;
   await navigator.clipboard?.writeText(state.mermaidSource);
   el("statusText").textContent = "mermaid copied";
+});
+el("copyMdBtn").addEventListener("click", async () => {
+  await navigator.clipboard?.writeText(buildWikiMarkdown());
+  el("statusText").textContent = "markdown copied";
 });
 
 el("downloadSvgBtn").addEventListener("click", () => {
@@ -262,12 +376,21 @@ el("downloadSvgBtn").addEventListener("click", () => {
   URL.revokeObjectURL(url);
 });
 
+document.querySelectorAll(".wiki-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    state.wikiTab = tab.dataset.wiki;
+    renderWiki();
+  });
+});
+
 el("homeBtn").addEventListener("click", () => goMain(true));
 el("closeDrillBtn").addEventListener("click", () => goMain(true));
 el("backBtn").addEventListener("click", async () => {
   if (state.historyIndex <= 0) return;
   state.historyIndex -= 1;
   const prev = state.history[state.historyIndex];
+  state.wikiTab = prev.wikiTab || "overview";
+  renderWiki();
   if (prev.nodeId) await digIntoNode(prev.nodeId, false);
   else await goMain(false);
 });
@@ -283,9 +406,8 @@ el("nextNodeBtn").addEventListener("click", () => {
 el("summaryBtn").addEventListener("click", () => runAi("summary"));
 el("explainAiBtn").addEventListener("click", () => runAi("explain"));
 el("drillAiBtn").addEventListener("click", () => runAi("explain"));
-el("qaToggleBtn").addEventListener("click", () => el("aiPanel").classList.toggle("open"));
-el("closeAiPanelBtn").addEventListener("click", () => el("aiPanel").classList.remove("open"));
 el("askBtn").addEventListener("click", askQuestion);
 
+applyLayout();
 syncNav();
 generateDiagram(false);
