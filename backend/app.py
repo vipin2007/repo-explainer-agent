@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -7,12 +9,33 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend.agent import RepoExplainerAgent
-from backend.loader import prepare_repo
+ROOT_DIR = Path(__file__).resolve().parent.parent
+for pkg_src in (ROOT_DIR / "packages" / "core" / "src", ROOT_DIR / "packages" / "explainer" / "src"):
+    if pkg_src.exists() and str(pkg_src) not in sys.path:
+        sys.path.insert(0, str(pkg_src))
 
-app = FastAPI(title="Repo Explainer Agent", version="0.1.0")
 
-FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+def _load_dotenv_if_present() -> None:
+    env_file = ROOT_DIR / ".env"
+    if not env_file.exists():
+        return
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_dotenv_if_present()
+
+from backend.agent import RepoExplainerAgent  # noqa: E402
+from backend.loader import prepare_repo  # noqa: E402
+from explainer.graph import run_pipeline  # noqa: E402
+
+app = FastAPI(title="Repo Explainer Agent", version="0.2.0")
+
+FRONTEND_DIR = ROOT_DIR / "frontend"
 if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
@@ -33,6 +56,13 @@ class AskRequest(BaseModel):
     node_label: str
     files: list[str] = []
     question: str
+
+
+class GenerateDocsRequest(BaseModel):
+    source: str
+    ref: str | None = None
+    out_dir: str = "docs"
+    skip_llm: bool = False
 
 
 @app.get("/")
@@ -73,5 +103,19 @@ def ask_component(req: AskRequest):
             files=req.files,
             question=req.question,
         )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/generate-docs")
+def generate_docs(req: GenerateDocsRequest):
+    try:
+        state = run_pipeline(req.source, ref=req.ref, out_dir=req.out_dir, skip_llm=req.skip_llm)
+        return {
+            "repo_name": state.repo_name,
+            "commit_sha": state.commit_sha,
+            "rendered_files": state.rendered_files,
+            "verification": state.verification.model_dump(),
+        }
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

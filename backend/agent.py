@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 from typing import Any
 
-from google import genai
-from google.genai import types
+from core.config import get_config
+from core.gemini_factory import GeminiClientFactory
 from pydantic import BaseModel, Field
 
 from backend.indexer import build_structural_index
@@ -49,17 +48,18 @@ class ExplanationPayload(BaseModel):
 
 class RepoExplainerAgent:
     def __init__(self, cache_dir: Path | None = None, model: str = DEFAULT_MODEL) -> None:
-        self.model = model
-        self.cache_dir = cache_dir or (Path(__file__).resolve().parent.parent / ".cache")
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
-        api_key = os.getenv("GEMINI_API_KEY")
-        if not api_key:
-            raise RuntimeError("Missing GEMINI_API_KEY environment variable.")
-        self.client = genai.Client(api_key=api_key)
-
-    def _cache_path(self, repo_id: str, commit_sha: str, node_id: str, depth: int) -> Path:
-        safe_node = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in node_id)
-        return self.cache_dir / f"{repo_id}_{commit_sha}_{safe_node}_d{depth}.json"
+        base_cfg = get_config()
+        resolved_cache = cache_dir or base_cfg.cache_dir
+        cfg = base_cfg.__class__(
+            gemini_api_key=base_cfg.gemini_api_key,
+            gemini_model=model or base_cfg.gemini_model,
+            cache_dir=resolved_cache,
+            max_batch_files=base_cfg.max_batch_files,
+            max_chars_per_file=base_cfg.max_chars_per_file,
+        )
+        self.model = cfg.gemini_model
+        self.cache_dir = cfg.cache_dir
+        self.factory = GeminiClientFactory(cfg)
 
     def explain(
         self,
@@ -71,10 +71,6 @@ class RepoExplainerAgent:
         depth: int = 0,
         force_refresh: bool = False,
     ) -> ExplanationPayload:
-        cache_file = self._cache_path(repo_id, commit_sha, node_id, depth)
-        if not force_refresh and cache_file.exists():
-            return ExplanationPayload.model_validate_json(cache_file.read_text(encoding="utf-8"))
-
         index = build_structural_index(root, scope=scope_path)
         focused_files = self._select_focus_files(index, scope_path)
         snippets = read_snippets(root, focused_files, limit=18, max_chars_per_file=2000)
@@ -113,21 +109,14 @@ Rules:
 }}
 
 Structural Index:
-{json.dumps(index)}
+{index}
 
 File Snippets:
-{json.dumps(snippets)}
+{snippets}
 """
-        resp = self.client.models.generate_content(
-            model=self.model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                temperature=0.15,
-                response_mime_type="application/json",
-            ),
-        )
-        raw = json.loads(resp.text or "{}")
-        payload = ExplanationPayload(
+        cache_key = None if force_refresh else f"explain:{repo_id}:{commit_sha}:{node_id}:d{depth}:{scope_path}"
+        raw = self.factory.generate_json(prompt, cache_key=cache_key, temperature=0.15)
+        return ExplanationPayload(
             repo_id=repo_id,
             commit_sha=commit_sha,
             node_id=node_id,
@@ -140,8 +129,6 @@ File Snippets:
             edges=[FlowEdge.model_validate(e) for e in raw.get("edges", [])],
             citations=raw.get("citations", focused_files[:10]),
         )
-        cache_file.write_text(payload.model_dump_json(indent=2), encoding="utf-8")
-        return payload
 
     def ask_component(
         self,
@@ -158,14 +145,10 @@ Cite exact file paths from the snippets and note any uncertainty clearly.
 Question: {question}
 
 Files:
-{json.dumps(snippets)}
+{snippets}
 """
-        resp = self.client.models.generate_content(
-            model=self.model,
-            contents=prompt,
-            config=types.GenerateContentConfig(temperature=0.2),
-        )
-        return {"node": node_label, "files": files, "answer": resp.text or ""}
+        answer = self.factory.generate_text(prompt, temperature=0.2)
+        return {"node": node_label, "files": files, "answer": answer}
 
     @staticmethod
     def _select_focus_files(index: dict, scope_path: str) -> list[str]:
