@@ -1,9 +1,14 @@
-const CACHE_KEY = "repo_explainer_arch_cache_v5";
+const CACHE_KEY = "repo_explainer_arch_cache_v6";
 
 const state = {
   data: null,
   profile: "generic",
   components: [],
+  entrypoints: [],
+  techRadar: [],
+  fileEdges: [],
+  componentEdges: [],
+  executionFlow: [],
   activeCompId: null,
   activeFile: null,
   mermaidCode: "",
@@ -12,11 +17,11 @@ const state = {
   historyIndex: 0,
   cache: {},
   sourceCache: {},     // `${repo}::${ref}::${filePath}` -> { text, symbols }
-  traceSteps: [],      // [{ title, detail, targetCompId, targetFile, prompt }]
+  traceSteps: [],
   traceIndex: 0,
-  activeSymbols: [],   // [{ kind, group, name, line, file, calls, code }]
+  activeSymbols: [],
   symbolFilter: "all",
-  explainSeq: 0,       // prevents stale async AI responses from overwriting newer selections
+  explainSeq: 0,
 };
 
 const el = (id) => document.getElementById(id);
@@ -102,6 +107,7 @@ function scrollInspectorToTop() {
 }
 
 function detectAppProfile(repo, data) {
+  if (data?.stack && data.stack !== "generic") return data.stack;
   const allFiles = (data?.components || []).flatMap((c) => c.files || []).join(" ").toLowerCase();
   const compNames = (data?.components || []).map((c) => `${c.name} ${c.kind || ""}`).join(" ").toLowerCase();
   const hay = `${repo} ${allFiles} ${compNames}`.toLowerCase();
@@ -125,110 +131,157 @@ function profileLabel(profile) {
   return "Application";
 }
 
-function detectLayerOrder(name, kind = "", files = [], profile = "generic") {
-  const hay = `${name} ${kind} ${files.join(" ")}`.toLowerCase();
-  if (profile === "spring-boot") {
-    if (/(application\.java|config|security|properties|yml|pom\.xml|gradle)/.test(hay)) return 0;
-    if (/(controller|rest|endpoint|web|resource)/.test(hay)) return 1;
-    if (/(service|facade|usecase|business|manager)/.test(hay)) return 2;
-    if (/(dto|model|entity|domain|record|schema)/.test(hay)) return 3;
-    if (/(repository|repo|dao|jpa|jdbc|db)/.test(hay)) return 4;
-    if (/(test|spec)/.test(hay)) return 5;
-  }
-  if (/(ui|frontend|web|client|static|view|component|page)/.test(hay)) return 1;
-  if (/(controller|rest|endpoint|route|api|handler)/.test(hay)) return 2;
-  if (/(service|agent|graph|orchestrat|workflow|usecase|business)/.test(hay)) return 3;
-  if (/(model|domain|entity|dto|schema|record)/.test(hay)) return 4;
-  if (/(repository|repo|dao|db|database|store|persistence|sql)/.test(hay)) return 5;
-  if (/(config|security|filter|boot|application|main|cli|entry)/.test(hay)) return 0;
-  if (/(test|spec|verify)/.test(hay)) return 6;
-  return 3;
+function findComponentIdForFile(filePath) {
+  const comp = state.components.find((c) => c.files.includes(filePath));
+  return comp ? comp.id : (state.components[0]?.id || null);
 }
 
 function inferRoleSummary(comp, profile) {
-  const hay = `${comp.name} ${comp.kind || ""} ${comp.files.join(" ")}`.toLowerCase();
+  const hay = `${comp.name} ${comp.kind || ""}`.toLowerCase();
   if (profile === "spring-boot") {
-    if (/(controller|rest|endpoint|web)/.test(hay)) {
-      return "Spring MVC / WebFlux controller layer — maps HTTP requests, binds DTOs, delegates to @Service beans, and returns responses.";
-    }
-    if (/(service|business|usecase)/.test(hay)) {
-      return "Spring @Service layer — encapsulates transactions, orchestration, and domain rules before calling repositories.";
-    }
-    if (/(repository|repo|dao|jpa)/.test(hay)) {
-      return "Spring Data / persistence layer — manages entity queries, JDBC/JPA connections, and database reads/writes.";
-    }
-    if (/(model|entity|dto|record)/.test(hay)) {
-      return "Domain & DTO layer — holds JPA entities, Java records/DTOs, and serialization contracts.";
-    }
-    if (/(config|boot|application|security)/.test(hay)) {
-      return "Spring Boot bootstrap & config — @SpringBootApplication entry, bean wiring, security filters, and build descriptors.";
-    }
+    if (hay.includes("bootstrap")) return "Spring Boot entrypoints (@SpringBootApplication / main) that wire beans and start the server.";
+    if (hay.includes("controller")) return "Spring REST/MVC controllers handling incoming HTTP requests and delegating to services.";
+    if (hay.includes("service")) return "Spring @Service layer executing business rules and orchestrating repositories.";
+    if (hay.includes("repositor")) return "Spring Data / persistence layer reading and writing entities to the database.";
+    if (hay.includes("domain") || hay.includes("dto")) return "Domain entities, DTOs, and request/response data contracts.";
   }
-  if (/(controller|rest|endpoint|route|api)/.test(hay)) {
-    return "API / routing boundary — validates inputs, dispatches requests, and formats responses.";
-  }
-  if (/(service|business|orchestrat|agent|graph)/.test(hay)) {
-    return "Core orchestration layer — coordinates workflows, state transitions, and domain logic.";
-  }
-  if (/(repository|dao|db|store|persistence)/.test(hay)) {
-    return "Data / persistence layer — handles storage reads, writes, and external clients.";
-  }
-  if (/(test|spec)/.test(hay)) {
-    return "Verification layer — automated tests and contract checks.";
-  }
+  if (hay.includes("entrypoint") || hay.includes("cli")) return "Primary CLI / application entrypoints where execution starts.";
+  if (hay.includes("api-server")) return "HTTP / FastAPI server layer exposing endpoints and invoking backend agents.";
+  if (hay.includes("pipeline-agents")) return "Agentic pipeline & LangGraph orchestration nodes (discover -> profile -> summarize -> render -> verify).";
+  if (hay.includes("core-llm")) return "Shared LLM client factory, config, caching, repository loader, and structural indexer.";
+  if (hay.includes("frontend")) return "Interactive browser UI (HTML/JS/Mermaid) communicating with backend APIs.";
+  if (hay.includes("test")) return "Automated verification and regression test suite.";
   return comp.summary || `${comp.name} component (${comp.files.length} file(s)).`;
 }
 
 function buildComponents(data, profile) {
-  const raw = (data?.components || []).filter((c) => c && ((c.files || []).length > 0 || c.name));
+  const raw = (data?.components || []).filter((c) => c && (c.files || []).length > 0);
   const repo = data?.repo || "repository";
 
-  const ordered = raw
-    .map((c, idx) => ({
-      id: `C${idx}`,
-      name: c.name || `Component ${idx + 1}`,
-      kind: c.kind || "",
-      summary: c.summary || "",
-      files: (c.files || []).filter(Boolean),
-      order: detectLayerOrder(c.name || "", c.kind || "", c.files || [], profile),
-    }))
-    .filter((c) => c.files.length > 0)
-    .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
-
-  if (!ordered.length) {
-    ordered.push({
+  if (!raw.length) {
+    return [{
       id: "C0",
+      index: 0,
       name: repo.split("/").pop() || repo,
       kind: "application",
       summary: data?.overview || "Repository root component",
       files: [],
-      order: 2,
+      prevId: null,
+      nextId: null,
+      roleSummary: data?.overview || "Repository root component",
+    }];
+  }
+
+  return raw.map((c, i) => ({
+    id: `C${i}`,
+    index: i,
+    name: c.name || `Component ${i + 1}`,
+    kind: c.kind || "",
+    summary: c.summary || "",
+    files: (c.files || []).filter(Boolean),
+    prevId: i > 0 ? `C${i - 1}` : null,
+    nextId: i < raw.length - 1 ? `C${i + 1}` : null,
+    roleSummary: inferRoleSummary(c, profile),
+  }));
+}
+
+/* ---------- Entrypoints & Tech Radar Strip ---------- */
+
+function renderIntelStrip() {
+  const epWrap = el("entrypointsWrap");
+  const trWrap = el("techRadarWrap");
+
+  if (!state.entrypoints.length) {
+    epWrap.innerHTML = `<span class="trace-counter">No explicit entrypoints detected yet.</span>`;
+  } else {
+    epWrap.innerHTML = state.entrypoints
+      .slice(0, 6)
+      .map((ep, idx) => `
+        <button class="entry-pill" type="button" data-ep="${idx}" title="${escapeHtml(`${ep.file}:${ep.line} — ${ep.symbol}`)}">
+          ▶ ${escapeHtml(ep.kind)}: ${escapeHtml(ep.file.split("/").pop())}:${ep.line}
+        </button>
+      `)
+      .join("");
+
+    epWrap.querySelectorAll("button[data-ep]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const ep = state.entrypoints[Number(btn.dataset.ep)];
+        if (!ep) return;
+        const compId = findComponentIdForFile(ep.file);
+        await navigate(compId, ep.file, true, { skipAutoExplain: true });
+        runAgentPrompt(
+          `ep:${ep.file}:${ep.line}`,
+          `Entrypoint: ${ep.file.split("/").pop()}`,
+          `Explain how execution starts at entrypoint \`${ep.file}\` (line ${ep.line}, ${ep.kind}: \`${ep.symbol}\`) in ${el("repoInput").value.trim()}, and trace step by step which files and functions it calls next.`,
+          { scrollTop: true }
+        );
+      });
     });
   }
 
-  return ordered.map((c, i) => {
-    const prev = i > 0 ? ordered[i - 1] : null;
-    const next = i < ordered.length - 1 ? ordered[i + 1] : null;
-    return {
-      ...c,
-      id: `C${i}`,
-      index: i,
-      prevId: prev ? `C${i - 1}` : null,
-      nextId: next ? `C${i + 1}` : null,
-      roleSummary: inferRoleSummary(c, profile),
-    };
-  });
+  if (!state.techRadar.length) {
+    trWrap.innerHTML = `<span class="trace-counter">No major frameworks detected.</span>`;
+  } else {
+    trWrap.innerHTML = state.techRadar
+      .map((t, idx) => {
+        if (t.status === "not-used") {
+          return `<span class="tech-pill absent" title="${escapeHtml(t.name)} is not imported in this repository">${escapeHtml(t.name)}: Not used</span>`;
+        }
+        const first = t.locations[0];
+        const tip = first ? `${first.file}:${first.line} — ${first.evidence}` : t.category;
+        return `
+          <button class="tech-pill" type="button" data-tech="${idx}" title="${escapeHtml(tip)}">
+            ${escapeHtml(t.name)} (${t.locations.length})
+          </button>`;
+      })
+      .join("");
+
+    trWrap.querySelectorAll("button[data-tech]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tech = state.techRadar[Number(btn.dataset.tech)];
+        if (!tech || !tech.locations.length) return;
+        const loc = tech.locations[0];
+        const compId = findComponentIdForFile(loc.file);
+        await navigate(compId, loc.file, true, { skipAutoExplain: true });
+        const allLocs = tech.locations.map((l) => `${l.file}:${l.line} (${l.evidence})`).join("; ");
+        runAgentPrompt(
+          `tech:${tech.name}`,
+          `Tech: ${tech.name}`,
+          `Explain exactly where and how **${tech.name}** is used in ${el("repoInput").value.trim()}. Grounded locations: ${allLocs}. Walk through when it is instantiated/called and how it fits into the overall flow.`,
+          { scrollTop: true }
+        );
+      });
+    });
+  }
 }
 
-/* ---------- Live Source Fetch & Symbol/Statement Analyzer ---------- */
+/* ---------- Live Source Fetch (Backend /api/file first, GitHub raw fallback) ---------- */
 
 async function fetchRawFile(repoSpec, filePath, ref) {
   const key = `${repoSpec}::${ref || "default"}::${filePath}`;
   if (state.sourceCache[key]) return state.sourceCache[key];
 
+  // 1. Try backend /api/file first (works for local folders + private repos + cached GitHub repos!)
+  try {
+    const res = await fetch("/api/file", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo: repoSpec, path: filePath, ref: ref || undefined }),
+    });
+    if (res.ok) {
+      const payload = await res.json();
+      if (typeof payload.content === "string") {
+        const symbols = extractCodeSymbols(filePath, payload.content);
+        const result = { text: payload.content, symbols };
+        state.sourceCache[key] = result;
+        return result;
+      }
+    }
+  } catch {}
+
+  // 2. Fallback to public GitHub raw
   const gh = parseGithubRepo(repoSpec);
   if (!gh) return null;
-
   const branches = ref ? [ref] : ["main", "master"];
   for (const br of branches) {
     try {
@@ -237,7 +290,7 @@ async function fetchRawFile(repoSpec, filePath, ref) {
       if (res.ok) {
         const text = await res.text();
         const symbols = extractCodeSymbols(filePath, text);
-        const result = { text, symbols, branch: br };
+        const result = { text, symbols };
         state.sourceCache[key] = result;
         return result;
       }
@@ -256,7 +309,7 @@ function extractCodeSymbols(filePath, text) {
     const ln = idx + 1;
     if (!line || line.startsWith("//") || line.startsWith("#") || line.startsWith("*")) return;
 
-    if (/^@(Get|Post|Put|Delete|Patch|Request)Mapping|^@RestController|^@Service|^@Repository|^@(app|router)\.(get|post|put|delete|patch)/i.test(line)) {
+    if (/^@(Get|Post|Put|Delete|Patch|Request)Mapping|^@RestController|^@Service|^@Repository|^@SpringBootApplication|^@(app|router)\.(get|post|put|delete|patch)/i.test(line)) {
       symbols.push({ kind: "endpoint", group: "cls", name: line.slice(0, 72), line: ln, file: filePath, calls: [], code: line });
       return;
     }
@@ -320,26 +373,48 @@ function extractCodeSymbols(filePath, text) {
   return symbols.slice(0, 48);
 }
 
-/* ---------- Mermaid Builders ---------- */
+/* ---------- Real Call-Graph Mermaid Builders ---------- */
 
 function buildHighLevelMermaid(repo, comps, profile) {
   const lines = ["flowchart LR"];
-  const startLabel =
-    profile === "spring-boot"
+  const compIdByName = {};
+  const primaryEp = state.entrypoints[0];
+  const startLabel = primaryEp
+    ? `START: ${sanitize(primaryEp.file.split("/").pop(), 22)}:${primaryEp.line}`
+    : profile === "spring-boot"
       ? "Client / DispatcherServlet"
       : profile === "react-mfe"
         ? "Browser / Host Shell"
-        : profile === "python-api"
-          ? "CLI / ASGI Entrypoint"
-          : `Entry: ${sanitize(repo.split("/").pop() || repo, 22)}`;
+        : `Entry: ${sanitize(repo.split("/").pop() || repo, 22)}`;
 
   lines.push(`  REPO["${startLabel}"]`);
   comps.forEach((c, i) => {
-    lines.push(`  C${i}["${sanitize(c.name, 26)}<br/>${c.files.length} file(s)"]`);
+    const cid = `C${i}`;
+    compIdByName[c.name] = cid;
+    lines.push(`  ${cid}["${sanitize(c.name, 26)}<br/>${c.files.length} file(s)"]`);
   });
 
+  // Connect START to the component owning the primary entrypoint (or C0)
   if (comps.length) {
-    lines.push("  REPO --> C0");
+    const entryCompId = primaryEp ? findComponentIdForFile(primaryEp.file) : "C0";
+    lines.push(`  REPO --> ${entryCompId || "C0"}`);
+  }
+
+  // Use real cross-component edges detected by backend/indexer.py!
+  let addedEdges = 0;
+  const seen = new Set();
+  state.componentEdges.forEach((edge) => {
+    const src = compIdByName[edge.source];
+    const dst = compIdByName[edge.target];
+    if (src && dst && src !== dst && !seen.has(`${src}->${dst}`)) {
+      seen.add(`${src}->${dst}`);
+      lines.push(`  ${src} --> ${dst}`);
+      addedEdges += 1;
+    }
+  });
+
+  // Fallback linear chain only if no static import edges exist
+  if (!addedEdges) {
     for (let i = 0; i < comps.length - 1; i++) {
       lines.push(`  C${i} --> C${i + 1}`);
     }
@@ -348,35 +423,43 @@ function buildHighLevelMermaid(repo, comps, profile) {
 }
 
 function buildComponentMermaid(comp, comps) {
-  const prev = comp.prevId ? comps.find((c) => c.id === comp.prevId) : null;
-  const next = comp.nextId ? comps.find((c) => c.id === comp.nextId) : null;
   const clickMap = { REPO: { compId: null, file: null } };
-
   const lines = ["flowchart LR"];
-  if (prev) {
-    lines.push(`  UP["<- ${sanitize(prev.name, 22)}"] --> CUR["${sanitize(comp.name, 26)}"]`);
-    clickMap.UP = { compId: prev.id, file: null };
-  } else {
-    lines.push(`  REPO["High-Level Map"] --> CUR["${sanitize(comp.name, 26)}"]`);
-  }
+  lines.push(`  REPO["↑ High-Level Map"] --> CUR["${sanitize(comp.name, 26)}"]`);
 
-  comp.files.slice(0, 8).forEach((fp, j) => {
-    const shortName = sanitize(fp.split("/").pop() || fp, 26);
+  const shownFiles = comp.files.slice(0, 10);
+  const fileIdByPath = {};
+  shownFiles.forEach((fp, j) => {
     const fid = `F${j}`;
-    lines.push(`  CUR --> ${fid}["${shortName}"]`);
+    fileIdByPath[fp] = fid;
+    lines.push(`  CUR --> ${fid}["${sanitize(fp.split("/").pop() || fp, 26)}"]`);
     clickMap[fid] = { compId: comp.id, file: fp };
   });
 
-  if (next) {
-    lines.push(`  CUR --> DN["${sanitize(next.name, 22)} ->"]`);
-    clickMap.DN = { compId: next.id, file: null };
-  }
+  // Add real file-to-file call/import edges inside & out of this component
+  const extTargets = new Map();
+  let extIdx = 0;
+  state.fileEdges.forEach((edge) => {
+    const srcId = fileIdByPath[edge.source];
+    if (!srcId) return;
+    if (fileIdByPath[edge.target]) {
+      lines.push(`  ${srcId} --> ${fileIdByPath[edge.target]}`);
+    } else if (extTargets.size < 4) {
+      let extId = extTargets.get(edge.target);
+      if (!extId) {
+        extId = `EXT${extIdx++}`;
+        extTargets.set(edge.target, extId);
+        lines.push(`  ${extId}["→ ${sanitize(edge.target.split("/").pop() || edge.target, 22)}"]`);
+        clickMap[extId] = { compId: findComponentIdForFile(edge.target), file: edge.target };
+      }
+      lines.push(`  ${srcId} -.-> ${extId}`);
+    }
+  });
 
   return { def: lines.join("\n"), clickMap };
 }
 
 function buildFileMermaid(comp, filePath, comps, symbols = []) {
-  const next = comp.nextId ? comps.find((c) => c.id === comp.nextId) : null;
   const shortFile = sanitize(filePath.split("/").pop() || filePath, 28);
   const clickMap = {
     PARENT: { compId: comp.id, file: null },
@@ -385,22 +468,33 @@ function buildFileMermaid(comp, filePath, comps, symbols = []) {
 
   const lines = [
     "flowchart LR",
-    `  REPO["High-Level Map"] --> PARENT["${sanitize(comp.name, 22)}"]`,
+    `  REPO["↑ High-Level Map"] --> PARENT["${sanitize(comp.name, 22)}"]`,
     `  PARENT --> FILE["${shortFile}"]`,
   ];
 
-  const keyFns = symbols.filter((s) => s.group === "fn" || s.group === "cls").slice(0, 6);
+  // Show real callers (files importing this file)
+  const callers = state.fileEdges.filter((e) => e.target === filePath).slice(0, 3);
+  callers.forEach((e, i) => {
+    const id = `IN${i}`;
+    lines.push(`  ${id}["← ${sanitize(e.source.split("/").pop() || e.source, 22)}"] --> FILE`);
+    clickMap[id] = { compId: findComponentIdForFile(e.source), file: e.source };
+  });
+
+  // Show extracted functions/endpoints inside this file
+  const keyFns = symbols.filter((s) => s.group === "fn" || s.group === "cls").slice(0, 5);
   keyFns.forEach((fn, idx) => {
     const nid = `S${idx}`;
     lines.push(`  FILE --> ${nid}["${sanitize(fn.name, 26)}"]`);
     clickMap[nid] = { explainSymbol: fn };
   });
 
-  if (next) {
-    const tail = keyFns.length ? `S${keyFns.length - 1}` : "FILE";
-    lines.push(`  ${tail} --> DN["${sanitize(next.name, 20)} ->"]`);
-    clickMap.DN = { compId: next.id, file: null };
-  }
+  // Show real callees (files this file imports/calls)
+  const callees = state.fileEdges.filter((e) => e.source === filePath).slice(0, 4);
+  callees.forEach((e, i) => {
+    const id = `OUT${i}`;
+    lines.push(`  FILE --> ${id}["→ ${sanitize(e.target.split("/").pop() || e.target, 22)}"]`);
+    clickMap[id] = { compId: findComponentIdForFile(e.target), file: e.target };
+  });
 
   return { def: lines.join("\n"), clickMap };
 }
@@ -413,14 +507,16 @@ function buildCodeGraph(repo, comps, data, profile, existingGraph = null) {
   };
   const edges = [];
 
-  comps.forEach((c, i) => {
+  comps.forEach((c) => {
     nodes[c.id] = { id: c.id, type: "component", label: c.name, fileCount: c.files.length };
-    edges.push({ from: i === 0 ? "repo" : comps[i - 1].id, to: c.id, relation: "flows_to" });
     c.files.slice(0, 25).forEach((fp) => {
       const fid = `file:${fp}`;
       nodes[fid] = { id: fid, type: "file", path: fp };
       edges.push({ from: c.id, to: fid, relation: "contains" });
     });
+  });
+  state.fileEdges.forEach((e) => {
+    edges.push({ from: `file:${e.source}`, to: `file:${e.target}`, relation: e.kind });
   });
 
   const notes = { ...(existingGraph?.notes || {}) };
@@ -538,51 +634,58 @@ function buildTraceSteps(comp, symbols = []) {
   const repo = el("repoInput").value.trim();
   const appType = profileLabel(state.profile);
 
+  // Level 1: Real BFS execution flow starting from detected entrypoints!
   if (!comp) {
+    if (state.executionFlow.length) {
+      return state.executionFlow.slice(0, 12).map((fp, idx) => {
+        const ep = state.entrypoints.find((e) => e.file === fp);
+        const outs = state.fileEdges.filter((e) => e.source === fp).map((e) => e.target.split("/").pop()).slice(0, 3);
+        return {
+          title: `${fp.split("/").pop()}${ep ? ` [${ep.kind}]` : ""}`,
+          detail: `${fp}${outs.length ? ` -> calls ${outs.join(", ")}` : ""}`,
+          targetCompId: findComponentIdForFile(fp),
+          targetFile: fp,
+          prompt: `Trace execution step ${idx + 1} (\`${fp}\`) in this ${appType} app (${repo}): why does execution hit this file, what key functions/methods run here, and what does it call next?`,
+        };
+      });
+    }
     return state.components.map((c, idx) => ({
       title: `${c.name} (${c.files.length} file(s))`,
       detail: c.roleSummary,
       targetCompId: c.id,
       targetFile: null,
-      prompt: `Trace step ${idx + 1} (${c.name}) in this ${appType} app (${repo}): how does execution enter this component, what methods run, and what does it hand off next?`,
+      prompt: `Trace step ${idx + 1} (${c.name}) in ${repo}: how does execution enter this component and what runs here?`,
     }));
   }
 
+  // Level 3: File-level method/condition trace
   if (state.activeFile) {
     if (symbols.length) {
       return symbols.slice(0, 14).map((s) => ({
         title: `[${s.kind}] ${s.name}`,
         detail: `Line ${s.line}${s.calls.length ? ` · calls: ${s.calls.join(", ")}` : ""}`,
         symbol: s,
-        prompt: `In ${state.activeFile} (line ${s.line}) of ${repo}, explain the exact purpose and runtime behavior of this ${s.kind}: \`${s.code}\`. What triggers it, what condition/logic does it evaluate, and what does it connect to?`,
+        prompt: `In ${state.activeFile} (line ${s.line}) of ${repo}, explain the exact purpose and runtime behavior of this ${s.kind}: \`${s.code}\`.`,
       }));
     }
     return [{
       title: state.activeFile.split("/").pop() || state.activeFile,
-      detail: `Inside ${comp.name} — click Explain Step to trace its execution with AI`,
-      prompt: `Trace ${state.activeFile} inside ${comp.name} of ${repo} step by step: list its key functions, methods, conditions, and connections.`,
+      detail: `Inside ${comp.name}`,
+      prompt: `Trace ${state.activeFile} inside ${comp.name} of ${repo} step by step.`,
     }];
   }
 
-  const keySymbols = symbols.filter((s) => s.group === "fn" || s.group === "cls").slice(0, 10);
-  if (keySymbols.length) {
-    return keySymbols.map((s) => ({
-      title: `${s.name}`,
-      detail: `${s.file.split("/").pop()}:${s.line}${s.calls.length ? ` -> ${s.calls.join(", ")}` : ""}`,
+  // Level 2: Component-level trace (real files + their outgoing connections)
+  return comp.files.slice(0, 12).map((fp) => {
+    const outs = state.fileEdges.filter((e) => e.source === fp).map((e) => e.target.split("/").pop()).slice(0, 3);
+    return {
+      title: fp.split("/").pop() || fp,
+      detail: `${fp}${outs.length ? ` -> ${outs.join(", ")}` : ""}`,
       targetCompId: comp.id,
-      targetFile: s.file,
-      symbol: s,
-      prompt: `Explain how ${s.kind} \`${s.code}\` in ${s.file} (line ${s.line}) works inside the ${comp.name} component of ${repo}, and how it connects to other functions/layers.`,
-    }));
-  }
-
-  return comp.files.slice(0, 10).map((fp) => ({
-    title: fp.split("/").pop() || fp,
-    detail: fp,
-    targetCompId: comp.id,
-    targetFile: fp,
-    prompt: `Explain how ${fp} functions inside ${comp.name} of ${repo}: its main methods, conditions, and connections.`,
-  }));
+      targetFile: fp,
+      prompt: `Explain how \`${fp}\` works inside component \`${comp.name}\` of ${repo}: its main functions, conditions, and what it calls.`,
+    };
+  });
 }
 
 function renderTrace() {
@@ -625,8 +728,10 @@ function renderTrace() {
       const step = state.traceSteps[idx];
       if (step?.symbol) {
         askAgentAboutItem(step.symbol);
+      } else if (step?.targetFile && !state.activeFile) {
+        navigate(step.targetCompId, step.targetFile, true);
       } else if (step?.prompt) {
-        runAgentPrompt(`step:${step.title}`, step.title, step.prompt);
+        runAgentPrompt(`step:${step.title}`, step.title, step.prompt, { file: step.targetFile });
       }
     });
   });
@@ -638,7 +743,7 @@ function renderTrace() {
       state.traceIndex = idx;
       renderTrace();
       const step = state.traceSteps[idx];
-      if (step) runAgentPrompt(`step:${step.title}`, step.title, step.prompt);
+      if (step) runAgentPrompt(`step:${step.title}`, step.title, step.prompt, { file: step.targetFile });
     });
   });
 }
@@ -700,7 +805,7 @@ function renderSourceCode(filePath, sourceObj) {
 
   const container = el("sourceLines");
   container.innerHTML = lines
-    .slice(0, 220)
+    .slice(0, 240)
     .map((line, i) => `
       <div class="code-line" data-ln="${i + 1}">
         <span class="code-ln">${i + 1}</span>
@@ -727,32 +832,39 @@ function renderSourceCode(filePath, sourceObj) {
   });
 }
 
-/* ---------- AI Agent Calls (rendered directly under Functioning & Step-by-Step Trace) ---------- */
+/* ---------- AI Agent Calls ---------- */
 
 function buildInstantLocalDetail(comp) {
   const appType = profileLabel(state.profile);
   if (!comp) {
-    const flow = state.components.map((c) => `${c.name} (${c.files.length})`).join(" -> ");
-    return `${state.data?.overview || `${appType} repository overview.`}\n\nFlow: ${flow}`;
+    const eps = state.entrypoints.slice(0, 3).map((e) => `${e.file}:${e.line} (${e.kind})`).join(", ");
+    const flow = state.executionFlow.slice(0, 6).map((f) => f.split("/").pop()).join(" -> ");
+    return [
+      state.data?.overview || `${appType} repository overview.`,
+      eps ? `\nStart here: ${eps}` : "",
+      flow ? `\nReal execution chain: ${flow}` : "",
+    ].join("");
   }
-  const fns = state.activeSymbols.filter((s) => s.group === "fn" || s.group === "cls").slice(0, 6);
-  const conds = state.activeSymbols.filter((s) => s.group === "cond").slice(0, 4);
+
   const lines = [
     state.activeFile ? `File: ${state.activeFile} (${comp.name})` : `Component: ${comp.name} (${comp.files.length} file(s))`,
     `Role: ${comp.roleSummary}`,
   ];
+  if (state.activeFile) {
+    const ins = state.fileEdges.filter((e) => e.target === state.activeFile).map((e) => e.source);
+    const outs = state.fileEdges.filter((e) => e.source === state.activeFile).map((e) => e.target);
+    if (ins.length) lines.push(`Called / imported by: ${ins.slice(0, 5).join(", ")}`);
+    if (outs.length) lines.push(`Calls / imports: ${outs.slice(0, 5).join(", ")}`);
+  }
+  const fns = state.activeSymbols.filter((s) => s.group === "fn" || s.group === "cls").slice(0, 6);
   if (fns.length) {
     lines.push("", "Key functions / endpoints:");
     fns.forEach((f) => lines.push(`- ${f.name} (L${f.line})${f.calls.length ? ` -> ${f.calls.join(", ")}` : ""}`));
   }
-  if (conds.length) {
-    lines.push("", "Key conditions / branches:");
-    conds.forEach((c) => lines.push(`- ${c.name} (L${c.line})`));
-  }
   return lines.join("\n");
 }
 
-async function runAgentPrompt(scope, badgeLabel, promptText, { scrollTop = true, forceRefresh = false } = {}) {
+async function runAgentPrompt(scope, badgeLabel, promptText, { scrollTop = true, forceRefresh = false, file = null } = {}) {
   const repo = el("repoInput").value.trim();
   const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
   const comp = state.components.find((c) => c.id === state.activeCompId);
@@ -774,10 +886,15 @@ async function runAgentPrompt(scope, badgeLabel, promptText, { scrollTop = true,
     const res = await fetch("/api/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repo, component: comp?.name || null, question: promptText }),
+      body: JSON.stringify({
+        repo,
+        component: comp?.name || null,
+        file: file || state.activeFile || null,
+        question: promptText,
+      }),
     });
     const data = await res.json();
-    if (seq !== state.explainSeq) return; // ignore stale response after user navigated away
+    if (seq !== state.explainSeq) return;
     const answer = data.answer || JSON.stringify(data, null, 2);
     el("aiOutput").textContent = answer;
     recordGraphNote(key, scope, answer);
@@ -795,9 +912,9 @@ function askAgentAboutItem(sym) {
   const prompt =
     `In this ${appType} repository (${repo}), inspect file \`${sym.file}\` at line ${sym.line}:\n` +
     `${sym.kind}: \`${sym.code}\`\n` +
-    `Explain clearly: (1) what is the exact use of this ${sym.kind}/statement, (2) what inputs or conditions trigger it, ` +
-    `(3) what functions/methods or components it connects to, and (4) what happens if it fails or changes.`;
-  runAgentPrompt(scope, label, prompt, { scrollTop: true });
+    `Explain clearly: (1) what is the exact use of this ${sym.kind}/statement, (2) what triggers it, ` +
+    `(3) what functions/methods or files it connects to, and (4) what happens if it fails.`;
+  runAgentPrompt(scope, label, prompt, { scrollTop: true, file: sym.file });
 }
 
 async function explainWithAi(forceRefresh = false, { scrollTop = true } = {}) {
@@ -808,12 +925,12 @@ async function explainWithAi(forceRefresh = false, { scrollTop = true } = {}) {
   const label = state.activeFile ? state.activeFile.split("/").pop() : comp ? comp.name : `${appType} overview`;
 
   const prompt = state.activeFile
-    ? `Explain the complete functioning and execution flow of \`${state.activeFile}\` in this ${appType} app (${repo}): list its main functions, methods, key conditions/branches, instructions, and how they connect step by step.`
+    ? `Explain the complete functioning and execution flow of \`${state.activeFile}\` in this ${appType} app (${repo}): list its main functions, methods, conditions, and which upstream/downstream files it connects to.`
     : comp
-      ? `Explain how the \`${comp.name}\` component works in this ${appType} app (${repo}): describe the end-to-end flow, key functions/methods/instructions across its files, and how they connect.`
-      : `Explain the end-to-end functioning and architecture flow of this ${appType} app (${repo}): walk through each component, its main entrypoints/methods, and how data flows between them.`;
+      ? `Explain how the \`${comp.name}\` component works in this ${appType} app (${repo}): walk through its main files, entrypoints, functions/methods, and how execution flows through them.`
+      : `Explain the end-to-end execution flow of this ${appType} app (${repo}): which main file starts execution, how control flows across files/components, and where key frameworks/LLMs are used.`;
 
-  await runAgentPrompt(scope, label, prompt, { scrollTop, forceRefresh });
+  await runAgentPrompt(scope, label, prompt, { scrollTop, forceRefresh, file: state.activeFile });
 }
 
 async function askQuestion() {
@@ -821,12 +938,7 @@ async function askQuestion() {
   if (!q) return;
   const comp = state.components.find((c) => c.id === state.activeCompId);
   const scope = `qa:${state.activeFile || comp?.name || "repo"}:${q.toLowerCase()}`;
-  const contextPrefix = state.activeFile
-    ? `Regarding file \`${state.activeFile}\` in component \`${comp?.name || ""}\`: `
-    : comp
-      ? `Regarding component \`${comp.name}\`: `
-      : "";
-  await runAgentPrompt(scope, "custom Q&A", `${contextPrefix}${q}`, { scrollTop: true });
+  await runAgentPrompt(scope, "custom Q&A", q, { scrollTop: true, file: state.activeFile });
 }
 
 /* ---------- Inspector & Canvas Rendering ---------- */
@@ -841,7 +953,7 @@ async function loadSymbolsForSelection(comp) {
     state.activeSymbols = src?.symbols || [];
     el("symbolStatus").textContent = src
       ? `${state.activeSymbols.length} item(s) · click any to ask AI`
-      : "local/private repo · click Explain with AI";
+      : "source unavailable · click Explain with AI";
     renderSourceCode(state.activeFile, src);
     return src;
   }
@@ -849,7 +961,7 @@ async function loadSymbolsForSelection(comp) {
   renderSourceCode(null, null);
   const targetFiles = comp
     ? comp.files.slice(0, 4)
-    : state.components.map((c) => c.files[0]).filter(Boolean).slice(0, 4);
+    : (state.executionFlow.length ? state.executionFlow.slice(0, 4) : state.components.map((c) => c.files[0]).filter(Boolean).slice(0, 4));
 
   const fetched = await Promise.all(targetFiles.map((fp) => fetchRawFile(repo, fp, ref)));
   const combined = fetched.flatMap((res) => res?.symbols || []);
@@ -908,7 +1020,7 @@ function renderInspector(activeDef) {
     el("inspectorScope").textContent = appType;
     el("prevNodeBtn").disabled = true;
     el("nextNodeBtn").disabled = true;
-    el("summaryText").textContent = `${appType} · ${state.components.length} component(s)`;
+    el("summaryText").textContent = `${appType} · ${state.entrypoints.length} entrypoint(s) · ${state.fileEdges.length} call edge(s)`;
     el("aiContextBadge").textContent = "overview";
     el("aiOutput").textContent = notes.overview || buildInstantLocalDetail(null);
     return;
@@ -936,7 +1048,7 @@ function renderInspector(activeDef) {
   el("aiOutput").textContent = notes[scope] || buildInstantLocalDetail(comp);
 }
 
-async function renderCanvasForActiveState() {
+async function renderCanvasForActiveState({ skipAutoExplain = false } = {}) {
   const repo = state.data?.repo || el("repoInput").value.trim();
   const comp = state.components.find((c) => c.id === state.activeCompId);
   const tag = profileLabel(state.profile);
@@ -948,7 +1060,7 @@ async function renderCanvasForActiveState() {
 
   let activeDef = state.mermaidCode;
   if (!comp) {
-    el("diagramTitle").textContent = `${repo} [${tag}] — High-Level Architecture`;
+    el("diagramTitle").textContent = `${repo} [${tag}] — Real Execution Architecture`;
     await renderMermaid("mainMermaid", state.mermaidCode);
   } else if (state.activeFile) {
     el("diagramTitle").textContent = `${repo} [${tag}] / ${comp.name} / ${state.activeFile.split("/").pop()}`;
@@ -966,13 +1078,12 @@ async function renderCanvasForActiveState() {
   renderTrace();
   renderSymbols();
 
-  // Auto-populate detailed explanation right under "Functioning & Step-by-Step Trace" when a component or file is selected
-  if (comp && !isUnavailableData(state.data)) {
+  if (comp && !skipAutoExplain && !isUnavailableData(state.data)) {
     explainWithAi(false, { scrollTop: false });
   }
 }
 
-async function navigate(compId, file = null, push = true) {
+async function navigate(compId, file = null, push = true, opts = {}) {
   state.activeCompId = compId;
   state.activeFile = file;
   if (push) {
@@ -984,20 +1095,24 @@ async function navigate(compId, file = null, push = true) {
     }
   }
   syncNav();
-  await renderCanvasForActiveState();
+  await renderCanvasForActiveState(opts);
 }
 
 async function applyExplainedData(data, key, fromCache = false) {
   const repo = data?.repo || el("repoInput").value.trim();
   state.data = data;
   state.profile = detectAppProfile(repo, data);
+  state.entrypoints = data?.entrypoints || [];
+  state.techRadar = data?.tech_radar || [];
+  state.fileEdges = data?.file_edges || [];
+  state.componentEdges = data?.component_edges || [];
+  state.executionFlow = data?.execution_flow || [];
   state.components = buildComponents(data, state.profile);
   state.mermaidCode = buildHighLevelMermaid(repo, state.components, state.profile);
 
   const existing = state.cache[key]?.graph || null;
   const graph = buildCodeGraph(repo, state.components, data, state.profile, existing);
 
-  // Do not pollute localStorage cache with failed/404 fallback lookups
   if (!isUnavailableData(data)) {
     state.cache[key] = {
       key,
@@ -1015,9 +1130,10 @@ async function applyExplainedData(data, key, fromCache = false) {
     refreshCachedDropdown("");
   }
 
+  renderIntelStrip();
   await renderCanvasForActiveState();
   el("statusText").textContent = `${fromCache ? "cache hit" : data.source || "ok"} · ${profileLabel(state.profile)}`;
-  el("metaText").textContent = `${state.components.length} component(s) · graph=${Object.keys(graph.nodes).length}n/${graph.edges.length}e`;
+  el("metaText").textContent = `${state.entrypoints.length} entrypoint(s) · ${state.fileEdges.length} call edge(s) · ${state.components.length} component(s)`;
 }
 
 async function generate(dryRun = false, forceRefresh = false) {
@@ -1036,7 +1152,7 @@ async function generate(dryRun = false, forceRefresh = false) {
     return;
   }
 
-  el("statusText").textContent = dryRun ? "dry-running..." : "analyzing...";
+  el("statusText").textContent = dryRun ? "dry-running..." : "analyzing real entrypoints & call graph...";
   try {
     const res = await fetch("/api/explain", {
       method: "POST",
@@ -1119,10 +1235,10 @@ el("graphBtn").addEventListener("click", () => {
   el("aiOutput").textContent = JSON.stringify({
     repo: entry.repo,
     profile: entry.profile,
-    savedAt: entry.savedAt,
+    entrypoints: state.entrypoints.length,
+    fileEdges: state.fileEdges.length,
     nodes: Object.keys(entry.graph.nodes).length,
     edges: entry.graph.edges.length,
-    notes: entry.graph.notes || {},
   }, null, 2);
 });
 
@@ -1149,7 +1265,7 @@ el("traceExplainBtn").addEventListener("click", () => {
   const step = state.traceSteps[state.traceIndex];
   if (!step) return;
   if (step.symbol) askAgentAboutItem(step.symbol);
-  else runAgentPrompt(`step:${step.title}`, step.title, step.prompt);
+  else runAgentPrompt(`step:${step.title}`, step.title, step.prompt, { file: step.targetFile });
 });
 
 el("symbolFilters").querySelectorAll("button[data-filter]").forEach((btn) => {

@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend.agent import answer_question, explain_repo
+from backend.agent import answer_question, explain_repo, get_file_content
 
 
 def _load_dotenv_if_present() -> None:
@@ -47,6 +47,13 @@ class AskRequest(BaseModel):
     repo: str
     question: str
     component: str | None = None
+    file: str | None = None
+
+
+class FileRequest(BaseModel):
+    repo: str
+    path: str
+    ref: str | None = None
 
 
 @app.get("/")
@@ -94,6 +101,20 @@ def api_ask(req: AskRequest) -> dict[str, Any]:
     if not repo or not question:
         raise HTTPException(status_code=400, detail="repo and question are required")
     try:
-        return answer_question(repo=repo, question=question, component=req.component)
+        return answer_question(
+            repo=repo,
+            question=question,
+            component=req.component,
+            file=req.file,
+        )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/api/file")
+def api_file(req: FileRequest) -> dict[str, Any]:
+    repo = req.repo.strip()
+    path = req.path.strip()
+    if not repo or not path:
+        raise HTTPException(status_code=400, detail="repo and path are required")
+    return get_file_content(repo_spec=repo, path=path, ref=req.ref)

@@ -32,7 +32,7 @@
       min-height: 100vh;
     }
     .wrap {
-      max-width: 1500px;
+      max-width: 1520px;
       margin: 0 auto;
       padding: 20px 22px 52px;
       display: grid;
@@ -98,9 +98,63 @@
       color: #bae6fd;
     }
 
+    /* Start Here + Tech Radar strip */
+    .intel-strip {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    @media (max-width: 980px) { .intel-strip { grid-template-columns: 1fr; } }
+    .intel-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px 14px;
+      display: grid;
+      gap: 7px;
+    }
+    .intel-card h3 {
+      margin: 0;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .pill-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .entry-pill {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      background: rgba(56, 189, 248, 0.10);
+      border: 1px solid rgba(56, 189, 248, 0.30);
+      color: #bae6fd;
+    }
+    .entry-pill:hover { background: rgba(56, 189, 248, 0.22); }
+    .tech-pill {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      background: rgba(52, 211, 153, 0.10);
+      border: 1px solid rgba(52, 211, 153, 0.32);
+      color: #a7f3d0;
+    }
+    .tech-pill:hover { background: rgba(52, 211, 153, 0.22); }
+    .tech-pill.absent {
+      background: rgba(156, 163, 175, 0.08);
+      border-color: rgba(156, 163, 175, 0.25);
+      color: var(--muted);
+      cursor: default;
+    }
+
     .workspace {
       display: grid;
-      grid-template-columns: minmax(0, 1.32fr) minmax(430px, 1fr);
+      grid-template-columns: minmax(0, 1.32fr) minmax(440px, 1fr);
       gap: 14px;
       align-items: start;
     }
@@ -246,7 +300,6 @@
       white-space: pre-wrap;
     }
 
-    /* Inline detail & explanation right under Functioning & Step-by-Step Trace */
     .detail-box {
       display: grid;
       gap: 8px;
@@ -279,7 +332,6 @@
     .qa { display: flex; gap: 8px; }
     .qa input { flex: 1; font-family: var(--mono); background: var(--bg); }
 
-    /* Step-by-step trace */
     .trace-controls {
       display: flex;
       flex-wrap: wrap;
@@ -333,7 +385,6 @@
     .trace-title { font-size: 12.5px; font-weight: 600; color: var(--ink); }
     .trace-detail { font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin-top: 2px; }
 
-    /* Interactive symbol / statement explorer */
     .filter-row {
       display: flex;
       flex-wrap: wrap;
@@ -392,14 +443,13 @@
       color: var(--muted);
     }
 
-    /* Interactive source code lines */
     .code-lines {
       margin: 0;
       padding: 6px;
       background: #060911;
       border: 1px solid var(--line);
       border-radius: 8px;
-      max-height: 220px;
+      max-height: 240px;
       overflow: auto;
       font-family: var(--mono);
       font-size: 11.5px;
@@ -477,7 +527,7 @@
       <div class="brand">
         <span class="brand-dot" aria-hidden="true"></span>
         <span class="brand-name">Repo Explainer</span>
-        <span class="brand-tag">Interactive architecture, execution tracer &amp; code explainer</span>
+        <span class="brand-tag">Real entrypoints, cross-file execution flow &amp; framework radar</span>
       </div>
       <div class="top-actions">
         <button id="backBtn" class="chip-btn" type="button" style="display:none;">&larr; Back</button>
@@ -504,6 +554,21 @@
       <button id="clearCacheBtn" class="chip-btn" type="button" title="Clear cached repo &amp; code graph">Clear Cache</button>
     </form>
 
+    <section class="intel-strip" aria-label="Entrypoints and Technology Radar">
+      <div class="intel-card">
+        <h3>Start Here — Main Entrypoints (Click to Jump &amp; Explain)</h3>
+        <div class="pill-wrap" id="entrypointsWrap">
+          <span class="trace-counter">Analyzing entrypoints...</span>
+        </div>
+      </div>
+      <div class="intel-card">
+        <h3>Tech &amp; Framework Radar (Where Libraries Are Used)</h3>
+        <div class="pill-wrap" id="techRadarWrap">
+          <span class="trace-counter">Scanning frameworks...</span>
+        </div>
+      </div>
+    </section>
+
     <main class="workspace">
       <section class="canvas">
         <div class="canvas-head">
@@ -526,7 +591,7 @@
 
         <footer class="foot">
           <span id="statusText" class="ok">ready</span>
-          <span id="metaText">click any box in the diagram to inspect functioning, trace steps, and ask AI</span>
+          <span id="metaText">click any entrypoint, tech badge, or diagram box to trace real code flow</span>
         </footer>
       </section>
 
@@ -560,9 +625,9 @@
                 <span class="prose" id="summaryText" style="font-size:12.5px;color:#cbd5e1;">Loading repository architecture...</span>
                 <span class="badge" id="aiContextBadge">ready</span>
               </div>
-              <pre class="ai-box" id="aiOutput">Select any component, trace a step, or click a function/condition below to see its detailed explanation right here.</pre>
+              <pre class="ai-box" id="aiOutput">Select any entrypoint, tech badge, or component box to see its real execution flow and AI explanation right here.</pre>
               <div class="qa">
-                <input id="questionInput" type="text" placeholder="Ask about this selected component, method, or condition..." />
+                <input id="questionInput" type="text" placeholder="Ask about this selected component, method, or framework..." />
                 <button id="askBtn" class="chip-btn primary" type="button">Ask</button>
               </div>
             </div>
