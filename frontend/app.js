@@ -295,18 +295,28 @@ function recordGraphNote(key, scope, text) {
 function refreshCachedDropdown(selectedKey = "") {
   const sel = el("cachedSelect");
   const entries = Object.values(state.cache).sort((a, b) => (b.savedAt || "").localeCompare(a.savedAt || ""));
+  const hasSelected = selectedKey && Boolean(state.cache[selectedKey]);
+
+  const baseOption = `<option value="" ${hasSelected ? "" : "selected"}>-- New / Custom Repo --</option>`;
   if (!entries.length) {
-    sel.innerHTML = `<option value="">Cached repos (none yet)</option>`;
+    sel.innerHTML = baseOption;
     return;
   }
-  sel.innerHTML = [
-    `<option value="">Cached repos (${entries.length})</option>`,
-    ...entries.map((e) => {
+
+  const cachedOptions = entries
+    .map((e) => {
       const tag = profileLabel(e.profile || "generic");
       const label = `${e.repo} · ${tag}${e.ref ? `@${e.ref}` : ""}`;
       return `<option value="${e.key}" ${e.key === selectedKey ? "selected" : ""}>${label}</option>`;
-    }),
-  ].join("");
+    })
+    .join("");
+
+  sel.innerHTML = `${baseOption}<optgroup label="Cached Repos (${entries.length})">${cachedOptions}</optgroup>`;
+}
+
+function syncDropdownWithInputs() {
+  const key = makeCacheKey(el("repoInput").value, el("refInput").value, el("layerSelect").value);
+  el("cachedSelect").value = state.cache[key] ? key : "";
 }
 
 function resolveClickTarget(nodeEl, clickMap = {}) {
@@ -521,7 +531,11 @@ async function generate(dryRun = false, forceRefresh = false) {
   const repo = el("repoInput").value.trim();
   const ref = el("refInput").value.trim();
   const layer = el("layerSelect").value || "";
-  if (!repo) return;
+  if (!repo) {
+    el("statusText").textContent = "enter a repository URL, owner/repo, or local path";
+    el("repoInput").focus();
+    return;
+  }
 
   const key = makeCacheKey(repo, ref, layer);
   if (!dryRun && !forceRefresh && state.cache[key]?.data) {
@@ -611,7 +625,15 @@ async function askQuestion() {
 
 el("cachedSelect").addEventListener("change", async (e) => {
   const key = e.target.value;
-  if (!key || !state.cache[key]) return;
+  if (!key) {
+    el("repoInput").value = "";
+    el("refInput").value = "";
+    el("layerSelect").value = "";
+    el("statusText").textContent = "new / custom repo mode — enter a repo and click Explain Repo";
+    el("repoInput").focus();
+    return;
+  }
+  if (!state.cache[key]) return;
   const entry = state.cache[key];
   el("repoInput").value = entry.repo;
   el("refInput").value = entry.ref || "";
@@ -623,6 +645,10 @@ el("cachedSelect").addEventListener("change", async (e) => {
   syncNav();
   await applyExplainedData(entry.data, key, true);
 });
+
+el("repoInput").addEventListener("input", syncDropdownWithInputs);
+el("refInput").addEventListener("input", syncDropdownWithInputs);
+el("layerSelect").addEventListener("change", syncDropdownWithInputs);
 
 el("clearCacheBtn").addEventListener("click", () => {
   state.cache = {};
