@@ -3,12 +3,12 @@ const CACHE_KEY = "repo_explainer_code_graph_cache_v1";
 const state = {
   data: null,
   stages: [],
-  activeNodeId: null,
+  activeNodeId: null, // null = full repo flow in canvas; stage id = drilled flow in same canvas
   mermaidCode: "",
   zoom: 1,
   history: [{ nodeId: null }],
   historyIndex: 0,
-  cache: {}, // key -> { key, repo, ref, layer, savedAt, data, graph: { nodes, edges, notes } }
+  cache: {},
 };
 
 const el = (id) => document.getElementById(id);
@@ -27,9 +27,7 @@ function loadCache() {
 function saveCache() {
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify(state.cache));
-  } catch {
-    // Ignore quota errors
-  }
+  } catch {}
 }
 
 function makeCacheKey(repo, ref, layer) {
@@ -68,11 +66,11 @@ function buildStages(data) {
   const comps = data?.components || [];
   const repo = data?.repo || "repository";
   const buckets = [
-    { id: "n0", name: "Entrypoint", files: [] },
-    { id: "n1", name: "Routing / API", files: [] },
-    { id: "n2", name: "Core Logic", files: [] },
-    { id: "n3", name: "Data / Storage", files: [] },
-    { id: "n4", name: "Tests / Config", files: [] },
+    { id: "n0", name: "Entrypoint", files: [], roles: [] },
+    { id: "n1", name: "Routing / API", files: [], roles: [] },
+    { id: "n2", name: "Core Logic", files: [], roles: [] },
+    { id: "n3", name: "Data / Storage", files: [], roles: [] },
+    { id: "n4", name: "Tests / Config", files: [], roles: [] },
   ];
 
   for (const c of comps) {
@@ -84,6 +82,7 @@ function buildStages(data) {
     else if (/(repo|repository|db|store|loader|client|sql|entity|dto)/.test(k)) idx = 3;
     else if (/(test|spec|build|config|yml|yaml)/.test(k)) idx = 4;
     buckets[idx].files.push(...(c.files || []));
+    buckets[idx].roles.push(c.name);
   }
 
   const allFiles = comps.flatMap((c) => c.files || []);
@@ -137,7 +136,6 @@ function buildCodeGraph(repo, stages, data, existingGraph = null) {
 
   const notes = { ...(existingGraph?.notes || {}) };
   if (data?.overview) notes.overview = data.overview;
-
   return { nodes, edges, notes };
 }
 
@@ -215,38 +213,83 @@ async function renderMermaid(id, def, clickMap = {}) {
   }
 }
 
-async function renderDrill() {
-  const panel = el("drillPanel");
+function renderInspector() {
+  const repo = el("repoInput").value.trim();
+  const ref = el("refInput").value.trim();
+  const key = makeCacheKey(repo, ref, el("layerSelect").value);
+  const notes = state.cache[key]?.graph?.notes || {};
   const st = state.stages.find((s) => s.id === state.activeNodeId);
+
+  el("instructionsText").textContent =
+    `# Run & inspect\n` +
+    `uvicorn backend.app:app --reload --port 8080\n` +
+    `python -m cli --repo ${repo}${ref ? ` --ref ${ref}` : ""}`;
+
   if (!st) {
-    panel.classList.remove("open");
+    el("inspectorTitle").textContent = repo || "Repository Overview";
+    el("inspectorScope").textContent = "repo";
+    el("prevNodeBtn").disabled = true;
+    el("nextNodeBtn").disabled = true;
+    el("summaryText").textContent = notes.overview || state.data?.overview || "Repository architecture overview.";
+    el("logicText").textContent =
+      `Stages: ${state.stages.map((s) => `${s.name} (${s.files.length})`).join(" -> ") || "pending"}.\n` +
+      `Click any box in the diagram to drill into its connected flow in place.`;
+    const allFiles = (state.data?.components || []).flatMap((c) => c.files || []).slice(0, 20);
+    el("filesList").innerHTML = allFiles.length
+      ? allFiles.map((f) => {
+          const href = githubUrl(repo, f, ref);
+          return href ? `<li><a href="${href}" target="_blank" rel="noreferrer">${f}</a></li>` : `<li>${f}</li>`;
+        }).join("")
+      : "<li>No files indexed.</li>";
+    el("codeSnippet").textContent = state.mermaidCode || "";
+    el("aiOutput").textContent = notes.overview || "Click \"Explain with AI\" to explain the full repository.";
     return;
   }
-  panel.classList.add("open");
-  el("drillTitle").textContent = `${st.name} — ${st.files.length} file(s)`;
+
+  const prevName = st.prevId ? state.stages[st.index - 1]?.name : "Repository Entry";
+  const nextName = st.nextId ? state.stages[st.index + 1]?.name : "Exit";
+  el("inspectorTitle").textContent = st.name;
+  el("inspectorScope").textContent = `stage ${st.index + 1}/${state.stages.length}`;
   el("prevNodeBtn").disabled = !st.prevId;
   el("nextNodeBtn").disabled = !st.nextId;
 
-  const repo = el("repoInput").value.trim();
-  const ref = el("refInput").value.trim();
-  el("drillFiles").innerHTML = st.files.length
+  el("summaryText").textContent =
+    `${st.name} groups ${st.files.length} file(s)` +
+    (st.roles.length ? ` across [${st.roles.join(", ")}].` : ".");
+
+  el("logicText").textContent =
+    `Upstream: ${prevName}\n` +
+    `Current:  ${st.name}\n` +
+    `Downstream: ${nextName}\n` +
+    `Click UP/DN in the diagram (or Prev/Next) to step across connected flows.`;
+
+  el("filesList").innerHTML = st.files.length
     ? st.files.slice(0, 25).map((f) => {
         const href = githubUrl(repo, f, ref);
         return href ? `<li><a href="${href}" target="_blank" rel="noreferrer">${f}</a></li>` : `<li>${f}</li>`;
       }).join("")
-    : "<li>No files in this group.</li>";
+    : "<li>No files mapped to this stage.</li>";
 
-  const key = makeCacheKey(repo, ref, el("layerSelect").value);
-  const notes = state.cache[key]?.graph?.notes || {};
-  const facts = [];
-  if (notes[`layer:${st.name}`]) facts.push(`Layer note: ${notes[`layer:${st.name}`]}`);
-  const qaKeys = Object.keys(notes).filter((k) => k.startsWith(`qa:${st.name}:`));
-  qaKeys.slice(-3).forEach((k) => facts.push(`Q&A: ${notes[k]}`));
-  el("drillFacts").innerHTML = facts.length
-    ? facts.map((t) => `<li>${t}</li>`).join("")
-    : "<li>No stored graph notes for this layer yet.</li>";
+  el("codeSnippet").textContent = st.mermaid;
 
-  await renderMermaid("drillMermaid", st.mermaid, st.clickMap);
+  const scope = `layer:${st.name}`;
+  el("aiOutput").textContent =
+    notes[scope] ||
+    `Selected component: ${st.name}. Click "Explain with AI" to generate a detailed explanation for this component.`;
+}
+
+async function renderCanvasForActiveNode() {
+  const repo = state.data?.repo || el("repoInput").value.trim();
+  const st = state.stages.find((s) => s.id === state.activeNodeId);
+
+  if (!st) {
+    el("diagramTitle").textContent = repo;
+    await renderMermaid("mainMermaid", state.mermaidCode);
+  } else {
+    el("diagramTitle").textContent = `${repo} / ${st.name}`;
+    await renderMermaid("mainMermaid", st.mermaid, st.clickMap);
+  }
+  renderInspector();
 }
 
 async function openNode(nodeId, push = true) {
@@ -260,7 +303,7 @@ async function openNode(nodeId, push = true) {
     }
   }
   syncNav();
-  await renderDrill();
+  await renderCanvasForActiveNode();
 }
 
 async function goFullDiagram(push = true) {
@@ -274,7 +317,7 @@ async function goFullDiagram(push = true) {
     }
   }
   syncNav();
-  await renderDrill();
+  await renderCanvasForActiveNode();
 }
 
 async function applyExplainedData(data, key, fromCache = false) {
@@ -304,8 +347,8 @@ async function applyExplainedData(data, key, fromCache = false) {
     ...state.stages.slice(0, -1).map((_, i) => `  N${i} --> N${i + 1}`),
   ];
   state.mermaidCode = lines.join("\n");
-  await renderMermaid("mainMermaid", state.mermaidCode);
-  await renderDrill();
+
+  await renderCanvasForActiveNode();
 
   const nodeCount = Object.keys(graph.nodes).length;
   const edgeCount = graph.edges.length;
@@ -321,12 +364,10 @@ async function generate(dryRun = false, forceRefresh = false) {
 
   const key = makeCacheKey(repo, ref, layer);
   if (!dryRun && !forceRefresh && state.cache[key]?.data) {
-    el("diagramTitle").textContent = repo;
     await applyExplainedData(state.cache[key].data, key, true);
     return;
   }
 
-  el("diagramTitle").textContent = repo;
   el("statusText").textContent = dryRun ? "dry-running..." : "generating...";
   try {
     const res = await fetch("/api/explain", {
@@ -341,100 +382,55 @@ async function generate(dryRun = false, forceRefresh = false) {
   }
 }
 
-async function showOverview() {
-  const repo = el("repoInput").value.trim();
-  const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
-  el("drawer").classList.add("open");
-  el("drawerTitle").textContent = `Overview — ${repo}`;
-  const cachedNote = state.cache[key]?.graph?.notes?.overview;
-  if (cachedNote) {
-    el("drawerOut").textContent = cachedNote;
-    return;
-  }
-  el("drawerOut").textContent = state.data?.overview || "Generating...";
-  try {
-    const res = await fetch("/api/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repo, question: `Give a concise one-paragraph architecture overview of ${repo}.` }),
-    });
-    const data = await res.json();
-    if (data.answer) {
-      el("drawerOut").textContent = data.answer;
-      recordGraphNote(key, "overview", data.answer);
-    }
-  } catch {}
-}
-
-function showCodeGraph() {
-  const repo = el("repoInput").value.trim();
-  const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
-  const entry = state.cache[key];
-  el("drawer").classList.add("open");
-  el("drawerTitle").textContent = `Code Graph — ${repo}`;
-  if (!entry?.graph) {
-    el("drawerOut").textContent = "No code graph cached for this repository yet.";
-    return;
-  }
-  const nodes = Object.values(entry.graph.nodes);
-  const summary = {
-    repo: entry.repo,
-    savedAt: entry.savedAt,
-    counts: {
-      layers: nodes.filter((n) => n.type === "layer").length,
-      files: nodes.filter((n) => n.type === "file").length,
-      edges: entry.graph.edges.length,
-    },
-    notes: entry.graph.notes || {},
-  };
-  el("drawerOut").textContent = JSON.stringify(summary, null, 2);
-}
-
-async function explainNode() {
+async function explainWithAi() {
   const repo = el("repoInput").value.trim();
   const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
   const st = state.stages.find((s) => s.id === state.activeNodeId);
-  if (!st) return;
-  el("drawer").classList.add("open");
-  el("drawerTitle").textContent = `${st.name} — ${repo}`;
-  const scope = `layer:${st.name}`;
+  const scope = st ? `layer:${st.name}` : "overview";
+
   const cached = state.cache[key]?.graph?.notes?.[scope];
   if (cached) {
-    el("drawerOut").textContent = cached;
+    el("aiOutput").textContent = cached;
     return;
   }
-  el("drawerOut").textContent = "loading...";
+
+  el("aiOutput").textContent = "Generating AI explanation...";
   try {
     const res = await fetch("/api/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repo, component: st.name, question: `Explain ${st.name} in ${repo} concisely.` }),
+      body: JSON.stringify({
+        repo,
+        component: st?.name || null,
+        question: st
+          ? `Explain the ${st.name} component in ${repo}: responsibilities, upstream/downstream logic, key files, and edge cases.`
+          : `Explain the architecture and main data flows of ${repo}.`,
+      }),
     });
     const data = await res.json();
     const answer = data.answer || JSON.stringify(data, null, 2);
-    el("drawerOut").textContent = answer;
+    el("aiOutput").textContent = answer;
     recordGraphNote(key, scope, answer);
-    await renderDrill();
   } catch (err) {
-    el("drawerOut").textContent = `Error: ${err.message}`;
+    el("aiOutput").textContent = `Error: ${err.message}`;
   }
 }
 
-async function ask() {
+async function askQuestion() {
   const q = el("questionInput").value.trim();
   if (!q) return;
   const repo = el("repoInput").value.trim();
   const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
   const st = state.stages.find((s) => s.id === state.activeNodeId);
-  el("drawer").classList.add("open");
-  el("drawerTitle").textContent = `Ask — ${repo}`;
   const scope = `qa:${st?.name || "repo"}:${q.toLowerCase()}`;
+
   const cached = state.cache[key]?.graph?.notes?.[scope];
   if (cached) {
-    el("drawerOut").textContent = cached;
+    el("aiOutput").textContent = cached;
     return;
   }
-  el("drawerOut").textContent = "asking...";
+
+  el("aiOutput").textContent = "Asking agent...";
   try {
     const res = await fetch("/api/ask", {
       method: "POST",
@@ -443,11 +439,10 @@ async function ask() {
     });
     const data = await res.json();
     const answer = data.answer || JSON.stringify(data, null, 2);
-    el("drawerOut").textContent = answer;
+    el("aiOutput").textContent = answer;
     recordGraphNote(key, scope, answer);
-    await renderDrill();
   } catch (err) {
-    el("drawerOut").textContent = `Error: ${err.message}`;
+    el("aiOutput").textContent = `Error: ${err.message}`;
   }
 }
 
@@ -458,7 +453,6 @@ el("cachedSelect").addEventListener("change", async (e) => {
   el("repoInput").value = entry.repo;
   el("refInput").value = entry.ref || "";
   el("layerSelect").value = entry.layer || "";
-  el("diagramTitle").textContent = entry.repo;
   state.activeNodeId = null;
   state.history = [{ nodeId: null }];
   state.historyIndex = 0;
@@ -497,20 +491,31 @@ el("downloadSvgBtn").addEventListener("click", () => {
   URL.revokeObjectURL(url);
 });
 
-el("summaryBtn").addEventListener("click", showOverview);
-el("graphBtn").addEventListener("click", showCodeGraph);
-el("mermaidBtn").addEventListener("click", () => {
-  el("drawer").classList.add("open");
-  el("drawerTitle").textContent = "Mermaid Source";
-  el("drawerOut").textContent = state.mermaidCode || "";
+el("graphBtn").addEventListener("click", () => {
+  const repo = el("repoInput").value.trim();
+  const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
+  const entry = state.cache[key];
+  if (!entry?.graph) return;
+  const nodes = Object.values(entry.graph.nodes);
+  el("aiOutput").textContent = JSON.stringify({
+    repo: entry.repo,
+    savedAt: entry.savedAt,
+    layers: nodes.filter((n) => n.type === "layer").length,
+    files: nodes.filter((n) => n.type === "file").length,
+    edges: entry.graph.edges.length,
+    notes: entry.graph.notes || {},
+  }, null, 2);
 });
-el("askToggleBtn").addEventListener("click", () => el("drawer").classList.toggle("open"));
-el("closeDrawerBtn").addEventListener("click", () => el("drawer").classList.remove("open"));
-el("explainNodeBtn").addEventListener("click", explainNode);
-el("askBtn").addEventListener("click", ask);
+
+el("mermaidBtn").addEventListener("click", () => {
+  const st = state.stages.find((s) => s.id === state.activeNodeId);
+  el("aiOutput").textContent = st ? st.mermaid : state.mermaidCode || "";
+});
+
+el("explainAiBtn").addEventListener("click", explainWithAi);
+el("askBtn").addEventListener("click", askQuestion);
 
 el("homeBtn").addEventListener("click", () => goFullDiagram(true));
-el("closeDrillBtn").addEventListener("click", () => goFullDiagram(true));
 el("backBtn").addEventListener("click", async () => {
   if (state.historyIndex <= 0) return;
   state.historyIndex -= 1;

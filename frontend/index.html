@@ -30,7 +30,7 @@
       min-height: 100vh;
     }
     .wrap {
-      max-width: 1220px;
+      max-width: 1420px;
       margin: 0 auto;
       padding: 20px 22px 52px;
       display: grid;
@@ -91,13 +91,21 @@
     button:disabled { opacity: 0.4; cursor: not-allowed; }
     .chip-btn { padding: 5px 10px; font-size: 12px; }
 
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(380px, 0.95fr);
+      gap: 14px;
+      align-items: start;
+    }
+    @media (max-width: 1020px) { .workspace { grid-template-columns: 1fr; } }
+
     .canvas {
       background: var(--surface);
       border: 1px solid var(--line);
       border-radius: 14px;
       overflow: hidden;
       display: grid;
-      grid-template-rows: auto minmax(480px, 1fr) auto;
+      grid-template-rows: auto minmax(500px, 1fr) auto;
     }
     .canvas-head {
       display: flex;
@@ -119,7 +127,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      min-height: 480px;
+      min-height: 500px;
       background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
       background-size: 18px 18px;
     }
@@ -141,61 +149,6 @@
       stroke-width: 2.2px !important;
     }
 
-    .drill {
-      display: none;
-      border-top: 1px solid var(--line);
-      background: rgba(0, 0, 0, 0.24);
-      padding: 16px;
-      gap: 12px;
-    }
-    .drill.open { display: grid; }
-    .drill-head {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-    }
-    .drill-grid {
-      display: grid;
-      grid-template-columns: minmax(230px, 1fr) minmax(0, 1.4fr);
-      gap: 12px;
-    }
-    @media (max-width: 820px) { .drill-grid { grid-template-columns: 1fr; } }
-    .card-box {
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: 10px;
-      padding: 12px;
-    }
-    .card-box h3 {
-      margin: 0 0 8px;
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--muted);
-    }
-    .files {
-      margin: 0;
-      padding-left: 18px;
-      font-family: var(--mono);
-      font-size: 12px;
-      max-height: 190px;
-      overflow: auto;
-      display: grid;
-      gap: 3px;
-    }
-    .files a { color: var(--accent); text-decoration: none; }
-    .files a:hover { text-decoration: underline; }
-    .facts-list {
-      margin: 8px 0 0;
-      padding-left: 18px;
-      font-size: 12px;
-      color: var(--muted);
-      display: grid;
-      gap: 4px;
-    }
-
     .foot {
       display: flex;
       flex-wrap: wrap;
@@ -209,31 +162,103 @@
     }
     .foot .ok { color: var(--ok); }
 
-    .drawer {
-      display: none;
+    .inspector {
       background: var(--surface);
       border: 1px solid var(--line);
       border-radius: 14px;
-      padding: 16px;
-      gap: 10px;
+      overflow: hidden;
+      display: grid;
+      gap: 0;
     }
-    .drawer.open { display: grid; }
-    .drawer-head { display: flex; justify-content: space-between; align-items: center; }
-    .out {
-      margin: 0;
-      white-space: pre-wrap;
+    .inspector-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 16px;
+      border-bottom: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.02);
+    }
+    .inspector-body {
+      padding: 14px 16px;
+      display: grid;
+      gap: 12px;
+    }
+    .badge {
+      display: inline-block;
       font-family: var(--mono);
-      font-size: 12.5px;
-      line-height: 1.55;
+      font-size: 11px;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 6px;
+      padding: 2px 8px;
+    }
+    .section-box {
       background: var(--bg);
       border: 1px solid var(--line);
       border-radius: 10px;
-      padding: 12px;
-      max-height: 300px;
+      padding: 11px 12px;
+      display: grid;
+      gap: 6px;
+    }
+    .section-box h3 {
+      margin: 0;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .prose {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--ink);
+      white-space: pre-wrap;
+    }
+    .files {
+      margin: 0;
+      padding-left: 18px;
+      font-family: var(--mono);
+      font-size: 12px;
+      max-height: 140px;
       overflow: auto;
+      display: grid;
+      gap: 3px;
+    }
+    .files a { color: var(--accent); text-decoration: none; }
+    .files a:hover { text-decoration: underline; }
+    .code-snippet {
+      margin: 0;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: #e2e8f0;
+      background: #060911;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px;
+      max-height: 210px;
+      overflow: auto;
+      white-space: pre-wrap;
     }
     .qa { display: flex; gap: 8px; }
     .qa input { flex: 1; font-family: var(--mono); background: var(--bg); }
+    .ai-box {
+      margin: 0;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.55;
+      color: #dbeafe;
+      background: #081221;
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      border-radius: 8px;
+      padding: 10px;
+      max-height: 220px;
+      overflow: auto;
+      white-space: pre-wrap;
+    }
   </style>
 </head>
 <body>
@@ -247,10 +272,8 @@
       <div class="top-actions">
         <button id="backBtn" class="chip-btn" type="button" style="display:none;">&larr; Back</button>
         <button id="homeBtn" class="chip-btn" type="button" style="display:none;">Full Map</button>
-        <button id="summaryBtn" class="chip-btn" type="button">Overview</button>
         <button id="graphBtn" class="chip-btn" type="button">Code Graph</button>
         <button id="mermaidBtn" class="chip-btn" type="button">Mermaid</button>
-        <button id="askToggleBtn" class="chip-btn" type="button">Ask</button>
       </div>
     </header>
 
@@ -271,66 +294,82 @@
       <button id="clearCacheBtn" class="chip-btn" type="button" title="Clear cached repo &amp; code graph">Clear Cache</button>
     </form>
 
-    <section class="canvas">
-      <div class="canvas-head">
-        <div class="repo-title" id="diagramTitle">vipin2007/repo-explainer-agent</div>
-        <div class="tools">
-          <button id="zoomOutBtn" class="chip-btn" type="button">-</button>
-          <span class="zoom-readout" id="zoomLabel">100%</span>
-          <button id="zoomInBtn" class="chip-btn" type="button">+</button>
-          <button id="zoomResetBtn" class="chip-btn" type="button">Reset</button>
-          <button id="copyCodeBtn" class="chip-btn" type="button">Copy Mermaid</button>
-          <button id="downloadSvgBtn" class="chip-btn" type="button">Export SVG</button>
+    <main class="workspace">
+      <section class="canvas">
+        <div class="canvas-head">
+          <div class="repo-title" id="diagramTitle">vipin2007/repo-explainer-agent</div>
+          <div class="tools">
+            <button id="zoomOutBtn" class="chip-btn" type="button">-</button>
+            <span class="zoom-readout" id="zoomLabel">100%</span>
+            <button id="zoomInBtn" class="chip-btn" type="button">+</button>
+            <button id="zoomResetBtn" class="chip-btn" type="button">Reset</button>
+            <button id="copyCodeBtn" class="chip-btn" type="button">Copy Mermaid</button>
+            <button id="downloadSvgBtn" class="chip-btn" type="button">Export SVG</button>
+          </div>
         </div>
-      </div>
 
-      <div class="stage">
-        <div class="zoom-wrap" id="zoomBox">
-          <pre class="mermaid" id="mainMermaid"></pre>
+        <div class="stage">
+          <div class="zoom-wrap" id="zoomBox">
+            <pre class="mermaid" id="mainMermaid"></pre>
+          </div>
         </div>
-      </div>
 
-      <section class="drill" id="drillPanel">
-        <div class="drill-head">
-          <strong id="drillTitle">Layer</strong>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button id="prevNodeBtn" class="chip-btn" type="button">&larr; Prev</button>
-            <button id="nextNodeBtn" class="chip-btn" type="button">Next &rarr;</button>
-            <button id="explainNodeBtn" class="chip-btn primary" type="button">Explain Layer</button>
-            <button id="closeDrillBtn" class="chip-btn" type="button">Close</button>
-          </div>
-        </div>
-        <div class="drill-grid">
-          <div class="card-box">
-            <h3>Matched Files</h3>
-            <ul class="files" id="drillFiles"></ul>
-            <h3 style="margin-top:12px;">Code Graph Notes</h3>
-            <ul class="facts-list" id="drillFacts"></ul>
-          </div>
-          <div class="card-box">
-            <h3>Connected Flow</h3>
-            <pre class="mermaid" id="drillMermaid"></pre>
-          </div>
-        </div>
+        <footer class="foot">
+          <span id="statusText" class="ok">ready</span>
+          <span id="metaText">click any box in the diagram to inspect its flow &amp; explanation</span>
+        </footer>
       </section>
 
-      <footer class="foot">
-        <span id="statusText" class="ok">ready</span>
-        <span id="metaText">click any node in the flow diagram to drill down</span>
-      </footer>
-    </section>
+      <aside class="inspector" aria-live="polite">
+        <div class="inspector-head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong id="inspectorTitle">Repository Overview</strong>
+            <span class="badge" id="inspectorScope">repo</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button id="prevNodeBtn" class="chip-btn" type="button" disabled>&larr; Prev</button>
+            <button id="nextNodeBtn" class="chip-btn" type="button" disabled>Next &rarr;</button>
+            <button id="explainAiBtn" class="chip-btn primary" type="button">Explain with AI</button>
+          </div>
+        </div>
 
-    <section class="drawer" id="drawer">
-      <div class="drawer-head">
-        <strong id="drawerTitle">Overview</strong>
-        <button id="closeDrawerBtn" class="chip-btn" type="button">Close</button>
-      </div>
-      <pre class="out" id="drawerOut"></pre>
-      <div class="qa">
-        <input id="questionInput" type="text" placeholder="Ask a question about this repository or active layer..." />
-        <button id="askBtn" class="primary" type="button">Ask</button>
-      </div>
-    </section>
+        <div class="inspector-body">
+          <div class="section-box">
+            <h3>Summary &amp; Info</h3>
+            <p class="prose" id="summaryText">Loading repository architecture...</p>
+          </div>
+
+          <div class="section-box">
+            <h3>Logic &amp; Flow Explanation</h3>
+            <p class="prose" id="logicText">Click any box in the diagram to inspect upstream/downstream connections and logic.</p>
+          </div>
+
+          <div class="section-box">
+            <h3>Instructions &amp; Usage</h3>
+            <pre class="code-snippet" id="instructionsText" style="max-height:110px;"></pre>
+          </div>
+
+          <div class="section-box">
+            <h3>Files in Selected Component</h3>
+            <ul class="files" id="filesList"></ul>
+          </div>
+
+          <div class="section-box">
+            <h3>Code Snippet</h3>
+            <pre class="code-snippet" id="codeSnippet">Select a component box to inspect its files and representative code.</pre>
+          </div>
+
+          <div class="section-box">
+            <h3>AI Explanation &amp; Q&amp;A</h3>
+            <div class="qa">
+              <input id="questionInput" type="text" placeholder="Ask about this selected component..." />
+              <button id="askBtn" class="chip-btn primary" type="button">Ask</button>
+            </div>
+            <pre class="ai-box" id="aiOutput">Click "Explain with AI" to generate a deep explanation for the current selection.</pre>
+          </div>
+        </div>
+      </aside>
+    </main>
   </div>
 
   <script type="module">
