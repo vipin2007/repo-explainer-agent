@@ -1,158 +1,162 @@
 from __future__ import annotations
 
-import hashlib
 import os
-import re
-import shutil
-import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+from urllib.parse import quote
 
-IGNORE_DIRS = {
+import requests
+
+SKIP_DIRS = {
     ".git",
+    "target",
+    "node_modules",
     ".venv",
     "venv",
-    "node_modules",
     "__pycache__",
-    "target",
-    "build",
-    "dist",
-    ".next",
     ".idea",
     ".vscode",
-    ".cache",
+    "dist",
+    "build",
+}
+ALLOWED_EXTS = {
+    ".java",
+    ".py",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".xml",
+    ".yml",
+    ".yaml",
+    ".properties",
+    ".json",
+    ".md",
+    ".gradle",
+    ".sql",
 }
 
-BINARY_EXTENSIONS = {
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip",
-    ".jar", ".class", ".war", ".exe", ".dll", ".so", ".dylib", ".woff",
-    ".woff2", ".ttf", ".lock",
-}
 
-GITHUB_URL_RE = re.compile(r"^https?://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/#?]+?)(?:\.git)?/?$")
-GITHUB_SLUG_RE = re.compile(r"^(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)$")
+class RepoLoadError(Exception):
+    """Raised when a local or GitHub repository cannot be loaded."""
 
 
 @dataclass
-class RepoSnapshot:
-    repo_id: str
-    source: str
-    root: Path
-    commit_sha: str
-    is_temp: bool = False
-
-    def cleanup(self) -> None:
-        if self.is_temp and self.root.exists():
-            shutil.rmtree(self.root, ignore_errors=True)
+class RepoFile:
+    path: str
+    content: str
 
 
-def parse_github_repo(source: str) -> tuple[str, str] | None:
-    s = source.strip()
-    m = GITHUB_URL_RE.match(s)
-    if m:
-        return m.group("owner"), m.group("repo")
-    m = GITHUB_SLUG_RE.match(s)
-    if m and not Path(s).exists():
-        return m.group("owner"), m.group("repo")
-    return None
-
-
-def prepare_repo(source: str, ref: str | None = None) -> RepoSnapshot:
-    local_path = Path(source).expanduser()
-    if local_path.exists() and local_path.is_dir():
-        resolved = local_path.resolve()
-        sha = _git_head(resolved) or _dir_fingerprint(resolved)
-        repo_id = hashlib.sha256(f"local:{resolved}".encode()).hexdigest()[:12]
-        return RepoSnapshot(repo_id=repo_id, source=str(resolved), root=resolved, commit_sha=sha, is_temp=False)
-
-    gh = parse_github_repo(source)
-    if not gh:
-        raise ValueError(f"Unsupported repository source: {source}")
-
-    owner, repo = gh
-    clone_url = f"https://github.com/{owner}/{repo}.git"
-    temp_dir = Path(tempfile.mkdtemp(prefix="repo_explainer_"))
-    target = temp_dir / repo
-
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    token = os.getenv("GITHUB_TOKEN")
-    cmd = ["git", "clone", "--depth", "1"]
-    if ref:
-        cmd.extend(["--branch", ref])
-    if token:
-        # Pass auth header per-command without persisting token in URL/config
-        cmd.extend(["-c", f"http.extraHeader=AUTHORIZATION: bearer {token}"])
-    cmd.extend([clone_url, str(target)])
-
-    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
-    if proc.returncode != 0:
-        shutil.rmtree(temp_dir, ignore_errors=True)
-        raise RuntimeError(f"Failed to clone {clone_url}: {proc.stderr.strip()}")
-
-    sha = _git_head(target) or _dir_fingerprint(target)
-    repo_id = hashlib.sha256(f"github:{owner}/{repo}:{ref or 'default'}".encode()).hexdigest()[:12]
-    return RepoSnapshot(repo_id=repo_id, source=clone_url, root=target, commit_sha=sha, is_temp=True)
-
-
-def _git_head(repo_dir: Path) -> str | None:
-    try:
-        proc = subprocess.run(
-            ["git", "-C", str(repo_dir), "rev-parse", "--short", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        if proc.returncode == 0:
-            return proc.stdout.strip()
-    except OSError:
+def _parse_github_repo(repo_spec: str) -> tuple[str, str] | None:
+    cleaned = repo_spec.strip().rstrip("/")
+    if cleaned.startswith("https://github.com/"):
+        cleaned = cleaned.removeprefix("https://github.com/")
+    if cleaned.endswith(".git"):
+        cleaned = cleaned[:-4]
+    if "/" not in cleaned or cleaned.startswith(("http://", "https://")):
         return None
-    return None
+    parts = cleaned.split("/")
+    if len(parts) < 2:
+        return None
+    return parts[0], parts[1]
 
 
-def _dir_fingerprint(repo_dir: Path) -> str:
-    h = hashlib.sha256()
-    count = 0
-    for p in sorted(repo_dir.rglob("*")):
-        if any(part in IGNORE_DIRS for part in p.parts):
-            continue
-        if p.is_file():
-            h.update(str(p.relative_to(repo_dir)).encode())
-            count += 1
-            if count >= 500:
-                break
-    return h.hexdigest()[:10]
-
-
-def collect_files(root: Path, scope: str = "", max_files: int = 400) -> list[str]:
-    base = (root / scope).resolve() if scope else root.resolve()
-    if not base.exists():
-        return []
-    files: list[str] = []
-    for p in sorted(base.rglob("*")):
-        if any(part in IGNORE_DIRS for part in p.parts):
-            continue
-        if not p.is_file():
-            continue
-        if p.suffix.lower() in BINARY_EXTENSIONS:
-            continue
-        rel = str(p.relative_to(root)).replace("\\", "/")
-        files.append(rel)
-        if len(files) >= max_files:
-            break
+def _load_local_repo(repo_path: Path, max_files: int = 120) -> list[RepoFile]:
+    files: list[RepoFile] = []
+    for root, dirs, filenames in os.walk(repo_path):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for name in sorted(filenames):
+            fp = Path(root) / name
+            if fp.suffix.lower() not in ALLOWED_EXTS:
+                continue
+            try:
+                if fp.stat().st_size > 200_000:
+                    continue
+                text = fp.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            rel = fp.relative_to(repo_path).as_posix()
+            files.append(RepoFile(path=rel, content=text))
+            if len(files) >= max_files:
+                return files
     return files
 
 
-def read_snippets(root: Path, files: list[str], limit: int = 24, max_chars_per_file: int = 2200) -> dict[str, str]:
-    snippets: dict[str, str] = {}
-    for rel in files[:limit]:
-        fp = root / rel
-        if not fp.exists() or not fp.is_file():
+def _github_headers() -> dict[str, str]:
+    headers = {"Accept": "application/vnd.github+json"}
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def _load_github_repo(
+    owner: str,
+    repo: str,
+    ref: str | None = None,
+    max_files: int = 60,
+) -> list[RepoFile]:
+    headers = _github_headers()
+    ref_param = f"?ref={quote(ref)}" if ref else ""
+    repo_url = f"https://api.github.com/repos/{owner}/{repo}"
+
+    try:
+        meta_resp = requests.get(repo_url, headers=headers, timeout=15)
+        if meta_resp.status_code != 200:
+            raise RepoLoadError(f"GitHub repo lookup failed ({meta_resp.status_code}) for {owner}/{repo}")
+        branch = ref or meta_resp.json().get("default_branch", "main")
+        tree_url = f"{repo_url}/git/trees/{quote(branch)}?recursive=1"
+        tree_resp = requests.get(tree_url, headers=headers, timeout=20)
+        if tree_resp.status_code != 200:
+            raise RepoLoadError(f"GitHub tree fetch failed ({tree_resp.status_code}) for {owner}/{repo}@{branch}")
+        tree_items: list[dict[str, Any]] = tree_resp.json().get("tree", [])
+    except RepoLoadError:
+        raise
+    except Exception as exc:
+        raise RepoLoadError(f"Failed to query GitHub API for {owner}/{repo}: {exc}") from exc
+
+    candidates: list[str] = []
+    for item in tree_items:
+        if item.get("type") != "blob":
             continue
+        path = str(item.get("path", ""))
+        parts = set(path.split("/"))
+        if parts & SKIP_DIRS:
+            continue
+        ext = Path(path).suffix.lower()
+        if ext in ALLOWED_EXTS:
+            candidates.append(path)
+        if len(candidates) >= max_files:
+            break
+
+    files: list[RepoFile] = []
+    for path in candidates:
+        raw_url = f"https://raw.githubusercontent.com/{owner}/{repo}/{quote(branch)}/{quote(path)}"
         try:
-            if fp.stat().st_size > 80_000:
-                continue
-            snippets[rel] = fp.read_text(encoding="utf-8", errors="ignore")[:max_chars_per_file]
-        except OSError:
+            r = requests.get(raw_url, headers=headers, timeout=12)
+            if r.status_code == 200 and len(r.content) <= 200_000:
+                files.append(RepoFile(path=path, content=r.text))
+        except Exception:
             continue
-    return snippets
+
+    if not files:
+        raise RepoLoadError(f"No readable source files found in {owner}/{repo}@{branch}{ref_param and ''}")
+    return files
+
+
+def load_repo_files(repo_spec: str, ref: str | None = None) -> list[RepoFile]:
+    spec = repo_spec.strip()
+    if not spec:
+        raise RepoLoadError("Repository path or URL is empty.")
+
+    local_path = Path(spec)
+    if local_path.exists() and local_path.is_dir():
+        return _load_local_repo(local_path)
+
+    parsed = _parse_github_repo(spec)
+    if parsed:
+        owner, repo = parsed
+        return _load_github_repo(owner, repo, ref=ref)
+
+    raise RepoLoadError(f"Unsupported or missing repository target: {repo_spec}")
