@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 
@@ -22,7 +23,7 @@ class FakeGeminiClient:
             raise TimeoutError("simulated Gemini timeout")
         marker = "- Layer digests: "
         raw_section = prompt.split(marker, 1)[1].splitlines()[0]
-        layer_map = json.loads(raw_section)
+        layer_map = ast.literal_eval(raw_section)
         first_json = next(iter(layer_map.values()))
         digests = json.loads(first_json)
         items = [
@@ -64,6 +65,7 @@ def test_summarize_caches_unchanged_files(tmp_path: Path) -> None:
 
     summarize_repository(profile, cfg, llm=llm, tracker=tracker, cache=cache)
     assert llm.calls == 1
+    assert len(profile.gaps) == 0
     assert len(profile.class_summaries) == 1
 
     profile_2 = RepoProfile(repo_root=tmp_path, repo_name="demo", files=files)
