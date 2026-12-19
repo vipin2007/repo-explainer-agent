@@ -79,11 +79,53 @@ function buildStages(data) {
       lines.push(`  CUR --> F${j}["${sanitize(fp.split("/").slice(-2).join("/"))}"]`);
     });
     if (next) lines.push(`  CUR --> DN["${sanitize(next.name)}"]`);
-    return { ...b, index: i, prevId: prev?.id || null, nextId: next?.id || null, mermaid: lines.join("\n") };
+    return {
+      ...b,
+      index: i,
+      prevId: prev?.id || null,
+      nextId: next?.id || null,
+      mermaid: lines.join("\n"),
+      clickMap: {
+        ...(prev ? { UP: prev.id } : {}),
+        ...(next ? { DN: next.id } : {}),
+      },
+    };
   });
 }
 
-async function renderMermaid(id, def) {
+function resolveStageFromSvgNode(nodeEl, clickMap = {}) {
+  const rawId = nodeEl?.id || "";
+  const match = rawId.match(/flowchart-(?:[A-Za-z0-9_]+-)?([A-Za-z0-9_]+)-\d+/);
+  const token = match ? match[1] : rawId;
+
+  if (token === "REPO") return null;
+  if (/^N(\d+)$/.test(token)) {
+    const stage = state.stages[Number(RegExp.$1)];
+    return stage ? stage.id : undefined;
+  }
+  if (Object.prototype.hasOwnProperty.call(clickMap, token)) {
+    return clickMap[token];
+  }
+  return undefined;
+}
+
+function bindSvgNodeClicks(containerId, clickMap = {}) {
+  const svg = el(containerId)?.querySelector("svg");
+  if (!svg) return;
+
+  svg.querySelectorAll("g.node, .node").forEach((nodeEl) => {
+    const targetId = resolveStageFromSvgNode(nodeEl, clickMap);
+    if (targetId === undefined) return;
+    nodeEl.style.cursor = "pointer";
+    nodeEl.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (targetId === null) goFullDiagram(true);
+      else openNode(targetId, true);
+    });
+  });
+}
+
+async function renderMermaid(id, def, clickMap = {}) {
   const box = el(id);
   if (!box) return;
   box.removeAttribute("data-processed");
@@ -92,23 +134,11 @@ async function renderMermaid(id, def) {
     try {
       const { svg } = await window.__mermaid.render(`${id}-${Date.now()}`, def);
       box.innerHTML = svg;
+      bindSvgNodeClicks(id, clickMap);
     } catch {
       box.textContent = def;
     }
   }
-}
-
-function renderStrip() {
-  const strip = el("nodeStrip");
-  strip.innerHTML = "";
-  state.stages.forEach((st) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "node-chip" + (state.activeNodeId === st.id ? " active" : "");
-    btn.textContent = `${st.name} (${st.files.length})`;
-    btn.addEventListener("click", () => openNode(st.id, true));
-    strip.appendChild(btn);
-  });
 }
 
 async function renderDrill() {
@@ -131,7 +161,7 @@ async function renderDrill() {
         return href ? `<li><a href="${href}" target="_blank" rel="noreferrer">${f}</a></li>` : `<li>${f}</li>`;
       }).join("")
     : "<li>No files in this group.</li>";
-  await renderMermaid("drillMermaid", st.mermaid);
+  await renderMermaid("drillMermaid", st.mermaid, st.clickMap);
 }
 
 async function openNode(nodeId, push = true) {
@@ -145,7 +175,6 @@ async function openNode(nodeId, push = true) {
     }
   }
   syncNav();
-  renderStrip();
   await renderDrill();
 }
 
@@ -160,7 +189,6 @@ async function goFullDiagram(push = true) {
     }
   }
   syncNav();
-  renderStrip();
   await renderDrill();
 }
 
@@ -191,7 +219,6 @@ async function generate(dryRun = false) {
     ];
     state.mermaidCode = lines.join("\n");
     await renderMermaid("mainMermaid", state.mermaidCode);
-    renderStrip();
     await renderDrill();
     el("statusText").textContent = `${data.source || "ok"} · verify=${data.verification_status || "passed"}`;
     el("metaText").textContent = `tokens=${data.estimated_tokens ?? "logged"}`;
