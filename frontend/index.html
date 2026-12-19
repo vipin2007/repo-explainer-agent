@@ -30,7 +30,7 @@
       min-height: 100vh;
     }
     .wrap {
-      max-width: 1420px;
+      max-width: 1460px;
       margin: 0 auto;
       padding: 20px 22px 52px;
       display: grid;
@@ -93,11 +93,11 @@
 
     .workspace {
       display: grid;
-      grid-template-columns: minmax(0, 1.3fr) minmax(380px, 0.95fr);
+      grid-template-columns: minmax(0, 1.45fr) minmax(390px, 0.92fr);
       gap: 14px;
       align-items: start;
     }
-    @media (max-width: 1020px) { .workspace { grid-template-columns: 1fr; } }
+    @media (max-width: 1060px) { .workspace { grid-template-columns: 1fr; } }
 
     .canvas {
       background: var(--surface);
@@ -105,7 +105,7 @@
       border-radius: 14px;
       overflow: hidden;
       display: grid;
-      grid-template-rows: auto minmax(500px, 1fr) auto;
+      grid-template-rows: auto minmax(560px, 1fr) auto;
     }
     .canvas-head {
       display: flex;
@@ -122,12 +122,12 @@
     .zoom-readout { font-family: var(--mono); font-size: 12px; color: var(--muted); padding: 0 4px; }
 
     .stage {
-      padding: 24px;
+      padding: 20px;
       overflow: auto;
       display: flex;
       align-items: center;
       justify-content: center;
-      min-height: 500px;
+      min-height: 560px;
       background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
       background-size: 18px 18px;
     }
@@ -135,10 +135,23 @@
       transform-origin: center center;
       transition: transform 0.12s ease;
       width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .mermaid {
+      margin: 0;
+      width: 100%;
       display: flex;
       justify-content: center;
     }
-    .mermaid { margin: 0; font-size: 14px; }
+    .mermaid svg {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-height: 440px;
+      height: auto !important;
+    }
     .mermaid svg .node,
     .mermaid svg g.node { cursor: pointer; }
     .mermaid svg .node:hover rect,
@@ -168,7 +181,6 @@
       border-radius: 14px;
       overflow: hidden;
       display: grid;
-      gap: 0;
     }
     .inspector-head {
       display: flex;
@@ -217,12 +229,21 @@
       color: var(--ink);
       white-space: pre-wrap;
     }
+    .conn-list {
+      margin: 0;
+      padding-left: 18px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #cbd5e1;
+      display: grid;
+      gap: 4px;
+    }
     .files {
       margin: 0;
       padding-left: 18px;
       font-family: var(--mono);
       font-size: 12px;
-      max-height: 140px;
+      max-height: 150px;
       overflow: auto;
       display: grid;
       gap: 3px;
@@ -239,7 +260,7 @@
       border: 1px solid var(--line);
       border-radius: 8px;
       padding: 10px;
-      max-height: 210px;
+      max-height: 200px;
       overflow: auto;
       white-space: pre-wrap;
     }
@@ -267,11 +288,11 @@
       <div class="brand">
         <span class="brand-dot" aria-hidden="true"></span>
         <span class="brand-name">Repo Explainer</span>
-        <span class="brand-tag">Interactive repository architecture &amp; code graph</span>
+        <span class="brand-tag">High-level flow to low-level call graph</span>
       </div>
       <div class="top-actions">
         <button id="backBtn" class="chip-btn" type="button" style="display:none;">&larr; Back</button>
-        <button id="homeBtn" class="chip-btn" type="button" style="display:none;">Full Map</button>
+        <button id="homeBtn" class="chip-btn" type="button" style="display:none;">High-Level Flow</button>
         <button id="graphBtn" class="chip-btn" type="button">Code Graph</button>
         <button id="mermaidBtn" class="chip-btn" type="button">Mermaid</button>
       </div>
@@ -302,7 +323,7 @@
             <button id="zoomOutBtn" class="chip-btn" type="button">-</button>
             <span class="zoom-readout" id="zoomLabel">100%</span>
             <button id="zoomInBtn" class="chip-btn" type="button">+</button>
-            <button id="zoomResetBtn" class="chip-btn" type="button">Reset</button>
+            <button id="zoomResetBtn" class="chip-btn" type="button">Fit</button>
             <button id="copyCodeBtn" class="chip-btn" type="button">Copy Mermaid</button>
             <button id="downloadSvgBtn" class="chip-btn" type="button">Export SVG</button>
           </div>
@@ -316,15 +337,15 @@
 
         <footer class="foot">
           <span id="statusText" class="ok">ready</span>
-          <span id="metaText">click any box in the diagram to inspect its flow &amp; explanation</span>
+          <span id="metaText">click any component box to see low-level entrypoints, methods, and flow</span>
         </footer>
       </section>
 
       <aside class="inspector" aria-live="polite">
         <div class="inspector-head">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <strong id="inspectorTitle">Repository Overview</strong>
-            <span class="badge" id="inspectorScope">repo</span>
+            <strong id="inspectorTitle">High-Level Architecture</strong>
+            <span class="badge" id="inspectorScope">high-level</span>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button id="prevNodeBtn" class="chip-btn" type="button" disabled>&larr; Prev</button>
@@ -335,37 +356,37 @@
 
         <div class="inspector-body">
           <div class="section-box">
-            <h3>Summary &amp; Info</h3>
+            <h3>Summary &amp; Role</h3>
             <p class="prose" id="summaryText">Loading repository architecture...</p>
           </div>
 
           <div class="section-box">
-            <h3>Logic &amp; Flow Explanation</h3>
-            <p class="prose" id="logicText">Click any box in the diagram to inspect upstream/downstream connections and logic.</p>
+            <h3>Connected Entrypoints, Methods &amp; Functions</h3>
+            <ul class="conn-list" id="connectionsList"></ul>
           </div>
 
           <div class="section-box">
-            <h3>Instructions &amp; Usage</h3>
-            <pre class="code-snippet" id="instructionsText" style="max-height:110px;"></pre>
+            <h3>Low-Level Flow &amp; Logic</h3>
+            <p class="prose" id="logicText">Click any box in the high-level diagram to inspect its low-level flow.</p>
           </div>
 
           <div class="section-box">
-            <h3>Files in Selected Component</h3>
+            <h3>Files in Component</h3>
             <ul class="files" id="filesList"></ul>
           </div>
 
           <div class="section-box">
-            <h3>Code Snippet</h3>
-            <pre class="code-snippet" id="codeSnippet">Select a component box to inspect its files and representative code.</pre>
+            <h3>Mermaid Flow Source</h3>
+            <pre class="code-snippet" id="codeSnippet"></pre>
           </div>
 
           <div class="section-box">
             <h3>AI Explanation &amp; Q&amp;A</h3>
             <div class="qa">
-              <input id="questionInput" type="text" placeholder="Ask about this selected component..." />
+              <input id="questionInput" type="text" placeholder="Ask about methods, entrypoints, or data flow..." />
               <button id="askBtn" class="chip-btn primary" type="button">Ask</button>
             </div>
-            <pre class="ai-box" id="aiOutput">Click "Explain with AI" to generate a deep explanation for the current selection.</pre>
+            <pre class="ai-box" id="aiOutput">Click "Explain with AI" to generate a deep explanation for the selected component.</pre>
           </div>
         </div>
       </aside>
@@ -374,7 +395,7 @@
 
   <script type="module">
     import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
-    mermaid.initialize({ startOnLoad: false, theme: "dark" });
+    mermaid.initialize({ startOnLoad: false, theme: "dark", flowchart: { curve: "basis", useMaxWidth: true } });
     window.__mermaid = mermaid;
   </script>
   <script src="/static/app.js"></script>

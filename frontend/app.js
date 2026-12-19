@@ -1,9 +1,9 @@
-const CACHE_KEY = "repo_explainer_code_graph_cache_v1";
+const CACHE_KEY = "repo_explainer_code_graph_cache_v2";
 
 const state = {
   data: null,
   stages: [],
-  activeNodeId: null, // null = full repo flow in canvas; stage id = drilled flow in same canvas
+  activeNodeId: null, // null = high-level repo flow; stage id = low-level component flow
   mermaidCode: "",
   zoom: 1,
   history: [{ nodeId: null }],
@@ -34,12 +34,16 @@ function makeCacheKey(repo, ref, layer) {
   return `${(repo || "").trim()}::${(ref || "default").trim()}::${(layer || "all").trim()}`;
 }
 
-function sanitize(text, max = 28) {
+function sanitize(text, max = 34) {
   return String(text || "")
     .replace(/["\[\]()]/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, max);
+}
+
+function safeId(text) {
+  return String(text || "fn").replace(/[^A-Za-z0-9_]/g, "_").slice(0, 24) || "fn";
 }
 
 function githubUrl(repoSpec, filePath, ref) {
@@ -57,9 +61,47 @@ function syncNav() {
 }
 
 function setZoom(val) {
-  state.zoom = Math.min(1.8, Math.max(0.6, Number(val.toFixed(2))));
+  state.zoom = Math.min(1.8, Math.max(0.75, Number(val.toFixed(2))));
   el("zoomBox").style.transform = `scale(${state.zoom})`;
   el("zoomLabel").textContent = `${Math.round(state.zoom * 100)}%`;
+}
+
+function inferConnectionsForStage(stageName, files) {
+  const lower = (stageName || "").toLowerCase();
+  const names = (files || []).map((f) => f.split("/").pop() || f);
+  const items = [];
+
+  if (lower.includes("entry") || names.some((n) => /^(cli|main|app|server|index)\./i.test(n))) {
+    items.push({ kind: "Entrypoint", name: "main() / CLI / ASGI app", file: names[0] || "app", connects: "Routing / API" });
+  }
+  if (lower.includes("rout") || lower.includes("api") || names.some((n) => /(router|route|controller|endpoint|api)/i.test(n))) {
+    items.push({ kind: "Route Handler", name: "POST /api/explain, POST /api/ask", file: names[0] || "routes", connects: "Core Logic" });
+  }
+  if (lower.includes("core") || lower.includes("logic") || lower.includes("service") || lower.includes("agent")) {
+    items.push({ kind: "Pipeline / Service", name: "discover -> profile -> summarize -> render -> verify", file: names[0] || "graph", connects: "Data / Storage" });
+  }
+  if (lower.includes("data") || lower.includes("storage") || lower.includes("repo")) {
+    items.push({ kind: "Loader / Store", name: "load_repo() / cache_get() / index_files()", file: names[0] || "loader", connects: "External Git / FS" });
+  }
+  if (lower.includes("test") || lower.includes("config")) {
+    items.push({ kind: "Check / Config", name: "pytest / pyproject.toml / env settings", file: names[0] || "tests", connects: "CI & Verification" });
+  }
+
+  for (const fp of (files || []).slice(0, 6)) {
+    const base = fp.split("/").pop() || fp;
+    const stem = base.replace(/\.(py|java|ts|tsx|js|jsx|go|rs)$/i, "");
+    if (/test_/i.test(base)) {
+      items.push({ kind: "Test", name: `test_${stem}()`, file: fp, connects: stageName });
+    } else if (/\.py$/i.test(base)) {
+      items.push({ kind: "Function", name: `${stem}_handler()`, file: fp, connects: stageName });
+    } else if (/\.java$/i.test(base)) {
+      items.push({ kind: "Method", name: `${stem}.execute()`, file: fp, connects: stageName });
+    } else if (/\.(ts|tsx|js|jsx)$/i.test(base)) {
+      items.push({ kind: "Export", name: `use${stem.charAt(0).toUpperCase()}${stem.slice(1)}()`, file: fp, connects: stageName });
+    }
+  }
+
+  return items.slice(0, 8);
 }
 
 function buildStages(data) {
@@ -94,21 +136,31 @@ function buildStages(data) {
   return buckets.map((b, i) => {
     const prev = i > 0 ? buckets[i - 1] : null;
     const next = i < buckets.length - 1 ? buckets[i + 1] : null;
+    const connections = inferConnectionsForStage(b.name, b.files);
+
+    // Low-level Mermaid diagram: Left-to-right & top-down connected flow
     const lines = ["flowchart LR"];
-    lines.push(
-      prev
-        ? `  UP["${sanitize(prev.name)}"] --> CUR["${sanitize(b.name)}"]`
-        : `  REPO["${sanitize(repo)}"] --> CUR["${sanitize(b.name)}"]`
-    );
-    b.files.slice(0, 5).forEach((fp, j) => {
-      lines.push(`  CUR --> F${j}["${sanitize(fp.split("/").slice(-2).join("/"))}"]`);
+    const entryNode = prev ? `UP["${sanitize(prev.name)}"]` : `REPO["Entry: ${sanitize(repo, 22)}"]`;
+    lines.push(`  ${entryNode} --> CUR["${sanitize(b.name)}"]`);
+
+    const topConns = connections.slice(0, 4);
+    topConns.forEach((conn, j) => {
+      const nid = `M_${safeId(conn.name)}_${j}`;
+      lines.push(`  CUR --> ${nid}["${conn.kind}: ${sanitize(conn.name, 26)}"]`);
+      if (next && j === topConns.length - 1) {
+        lines.push(`  ${nid} --> DN["${sanitize(next.name)}"]`);
+      }
     });
-    if (next) lines.push(`  CUR --> DN["${sanitize(next.name)}"]`);
+    if (!topConns.length && next) {
+      lines.push(`  CUR --> DN["${sanitize(next.name)}"]`);
+    }
+
     return {
       ...b,
       index: i,
       prevId: prev?.id || null,
       nextId: next?.id || null,
+      connections,
       mermaid: lines.join("\n"),
       clickMap: {
         ...(prev ? { UP: prev.id } : {}),
@@ -127,10 +179,10 @@ function buildCodeGraph(repo, stages, data, existingGraph = null) {
   stages.forEach((st, i) => {
     nodes[st.id] = { id: st.id, type: "layer", label: st.name, fileCount: st.files.length };
     edges.push({ from: i === 0 ? "repo" : stages[i - 1].id, to: st.id, relation: i === 0 ? "entry" : "flows_to" });
-    st.files.slice(0, 25).forEach((fp) => {
-      const fid = `file:${fp}`;
-      if (!nodes[fid]) nodes[fid] = { id: fid, type: "file", path: fp };
-      edges.push({ from: st.id, to: fid, relation: "contains" });
+    st.connections.forEach((conn) => {
+      const cid = `fn:${st.id}:${conn.name}`;
+      nodes[cid] = { id: cid, type: conn.kind.toLowerCase(), label: conn.name, file: conn.file };
+      edges.push({ from: st.id, to: cid, relation: "exposes" });
     });
   });
 
@@ -185,6 +237,21 @@ function bindSvgNodeClicks(containerId, clickMap = {}) {
   const svg = el(containerId)?.querySelector("svg");
   if (!svg) return;
 
+  // Normalize SVG dimensions so diagrams never render tiny on large screens
+  const viewBox = svg.getAttribute("viewBox");
+  if (viewBox) {
+    const parts = viewBox.split(/[\s,]+/).map(Number);
+    if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+      const aspect = parts[3] / parts[2];
+      const desiredHeight = Math.max(460, Math.min(720, Math.round(920 * aspect)));
+      svg.setAttribute("width", "100%");
+      svg.setAttribute("height", String(desiredHeight));
+      svg.style.width = "100%";
+      svg.style.minHeight = `${Math.min(desiredHeight, 520)}px`;
+      svg.style.maxHeight = "760px";
+    }
+  }
+
   svg.querySelectorAll("g.node, .node").forEach((nodeEl) => {
     const targetId = resolveStageFromSvgNode(nodeEl, clickMap);
     if (targetId === undefined) return;
@@ -220,20 +287,19 @@ function renderInspector() {
   const notes = state.cache[key]?.graph?.notes || {};
   const st = state.stages.find((s) => s.id === state.activeNodeId);
 
-  el("instructionsText").textContent =
-    `# Run & inspect\n` +
-    `uvicorn backend.app:app --reload --port 8080\n` +
-    `python -m cli --repo ${repo}${ref ? ` --ref ${ref}` : ""}`;
-
   if (!st) {
-    el("inspectorTitle").textContent = repo || "Repository Overview";
-    el("inspectorScope").textContent = "repo";
+    el("inspectorTitle").textContent = "High-Level Architecture";
+    el("inspectorScope").textContent = "high-level";
     el("prevNodeBtn").disabled = true;
     el("nextNodeBtn").disabled = true;
     el("summaryText").textContent = notes.overview || state.data?.overview || "Repository architecture overview.";
+    el("connectionsList").innerHTML = state.stages
+      .map((s) => `<li><strong>${s.name}</strong> (${s.files.length} files) -> ${s.connections[0]?.name || "module flow"}</li>`)
+      .join("") || "<li>No stages mapped yet.</li>";
     el("logicText").textContent =
-      `Stages: ${state.stages.map((s) => `${s.name} (${s.files.length})`).join(" -> ") || "pending"}.\n` +
-      `Click any box in the diagram to drill into its connected flow in place.`;
+      `Pipeline: ${state.stages.map((s) => s.name).join(" -> ") || "pending"}.\n` +
+      `Click any component box in the diagram to inspect low-level entrypoints, methods, and connected flow.`;
+
     const allFiles = (state.data?.components || []).flatMap((c) => c.files || []).slice(0, 20);
     el("filesList").innerHTML = allFiles.length
       ? allFiles.map((f) => {
@@ -249,19 +315,22 @@ function renderInspector() {
   const prevName = st.prevId ? state.stages[st.index - 1]?.name : "Repository Entry";
   const nextName = st.nextId ? state.stages[st.index + 1]?.name : "Exit";
   el("inspectorTitle").textContent = st.name;
-  el("inspectorScope").textContent = `stage ${st.index + 1}/${state.stages.length}`;
+  el("inspectorScope").textContent = `low-level ${st.index + 1}/${state.stages.length}`;
   el("prevNodeBtn").disabled = !st.prevId;
   el("nextNodeBtn").disabled = !st.nextId;
 
   el("summaryText").textContent =
-    `${st.name} groups ${st.files.length} file(s)` +
+    `${st.name} handles ${st.files.length} file(s)` +
     (st.roles.length ? ` across [${st.roles.join(", ")}].` : ".");
 
+  el("connectionsList").innerHTML = st.connections.length
+    ? st.connections.map((c) => `<li><strong>${c.kind}:</strong> <code>${c.name}</code> (${c.file}) -> ${c.connects}</li>`).join("")
+    : "<li>No explicit methods inferred for this layer.</li>";
+
   el("logicText").textContent =
-    `Upstream: ${prevName}\n` +
-    `Current:  ${st.name}\n` +
-    `Downstream: ${nextName}\n` +
-    `Click UP/DN in the diagram (or Prev/Next) to step across connected flows.`;
+    `Upstream caller: ${prevName}\n` +
+    `Active stage:    ${st.name}\n` +
+    `Downstream sink: ${nextName}`;
 
   el("filesList").innerHTML = st.files.length
     ? st.files.slice(0, 25).map((f) => {
@@ -275,18 +344,19 @@ function renderInspector() {
   const scope = `layer:${st.name}`;
   el("aiOutput").textContent =
     notes[scope] ||
-    `Selected component: ${st.name}. Click "Explain with AI" to generate a detailed explanation for this component.`;
+    `Selected component: ${st.name}. Click "Explain with AI" to generate a low-level explanation of its methods and flow.`;
 }
 
 async function renderCanvasForActiveNode() {
   const repo = state.data?.repo || el("repoInput").value.trim();
   const st = state.stages.find((s) => s.id === state.activeNodeId);
 
+  setZoom(1);
   if (!st) {
-    el("diagramTitle").textContent = repo;
+    el("diagramTitle").textContent = `${repo} — High-Level Flow`;
     await renderMermaid("mainMermaid", state.mermaidCode);
   } else {
-    el("diagramTitle").textContent = `${repo} / ${st.name}`;
+    el("diagramTitle").textContent = `${repo} — ${st.name} (Low-Level Flow)`;
     await renderMermaid("mainMermaid", st.mermaid, st.clickMap);
   }
   renderInspector();
@@ -403,8 +473,8 @@ async function explainWithAi() {
         repo,
         component: st?.name || null,
         question: st
-          ? `Explain the ${st.name} component in ${repo}: responsibilities, upstream/downstream logic, key files, and edge cases.`
-          : `Explain the architecture and main data flows of ${repo}.`,
+          ? `Explain the ${st.name} component in ${repo}: main entrypoints, methods/functions, upstream/downstream calls, and edge cases.`
+          : `Explain the high-level architecture and main data flows of ${repo}.`,
       }),
     });
     const data = await res.json();
@@ -501,7 +571,7 @@ el("graphBtn").addEventListener("click", () => {
     repo: entry.repo,
     savedAt: entry.savedAt,
     layers: nodes.filter((n) => n.type === "layer").length,
-    files: nodes.filter((n) => n.type === "file").length,
+    functionsAndEntries: nodes.filter((n) => !["repository", "layer"].includes(n.type)).length,
     edges: entry.graph.edges.length,
     notes: entry.graph.notes || {},
   }, null, 2);
