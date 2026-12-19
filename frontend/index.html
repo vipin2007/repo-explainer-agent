@@ -9,10 +9,10 @@
       --bg-top: #071925;
       --bg-mid: #0a2434;
       --bg-bot: #05111a;
-      --card: rgba(12, 34, 48, 0.86);
-      --card-hi: rgba(18, 52, 72, 0.92);
-      --border: rgba(93, 182, 212, 0.34);
-      --border-hi: rgba(125, 211, 252, 0.65);
+      --card: rgba(12, 34, 48, 0.88);
+      --card-hi: rgba(18, 52, 72, 0.94);
+      --border: rgba(93, 182, 212, 0.36);
+      --border-hi: rgba(125, 211, 252, 0.72);
       --text: #eef6fb;
       --muted: #a6c4d6;
       --teal: #38bdf8;
@@ -32,16 +32,13 @@
         linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 45%, var(--bg-bot) 100%);
     }
     .shell {
-      max-width: 1460px;
+      max-width: 1480px;
       margin: 0 auto;
       padding: 18px 24px 44px;
       display: grid;
       gap: 14px;
     }
-    .hero {
-      text-align: center;
-      padding: 6px 12px 2px;
-    }
+    .hero { text-align: center; padding: 6px 12px 2px; }
     .hero h1 {
       margin: 0;
       font-size: clamp(28px, 4vw, 44px);
@@ -50,12 +47,7 @@
       text-transform: uppercase;
       color: #f8fcff;
     }
-    .hero p {
-      margin: 6px 0 0;
-      font-size: 13px;
-      letter-spacing: 0.04em;
-      color: var(--muted);
-    }
+    .hero p { margin: 6px 0 0; font-size: 13px; letter-spacing: 0.04em; color: var(--muted); }
     .toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -83,18 +75,19 @@
       outline: none;
     }
     input:focus, select:focus { border-color: var(--teal); }
-    .repo-in { width: 260px; font-family: var(--mono); }
-    .ref-in { width: 105px; font-family: var(--mono); }
+    .repo-in { width: 250px; font-family: var(--mono); }
+    .ref-in { width: 100px; font-family: var(--mono); }
     button { cursor: pointer; font-weight: 600; }
     button:hover { border-color: var(--border-hi); }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
     button.accent { background: #0f766e; border-color: #34d399; color: #ecfdf5; }
+    button.nav-btn { background: #13354a; border-color: #7dd3fc; color: #f0f9ff; }
     button.mini { padding: 4px 8px; font-size: 11px; font-family: var(--mono); background: var(--card-hi); }
 
     .blueprint-grid {
       display: grid;
-      grid-template-columns: 270px minmax(0, 1fr) 265px;
+      grid-template-columns: 265px minmax(0, 1fr) 265px;
       gap: 14px;
       align-items: stretch;
     }
@@ -117,7 +110,6 @@
       flex-direction: column;
       gap: 12px;
       min-width: 0;
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.03);
     }
     .panel.shrunk .panel-body { display: none; }
     .panel-head {
@@ -138,7 +130,7 @@
     .panel-actions { display: flex; gap: 4px; }
 
     .subcard {
-      background: rgba(7, 25, 37, 0.72);
+      background: rgba(7, 25, 37, 0.76);
       border: 1px solid rgba(125, 211, 252, 0.24);
       border-radius: 11px;
       padding: 12px;
@@ -154,13 +146,7 @@
     }
     .kv { font-size: 12px; color: var(--muted); line-height: 1.45; }
     .kv strong { color: var(--text); }
-    .ul-clean {
-      margin: 0;
-      padding-left: 16px;
-      font-size: 12px;
-      color: var(--muted);
-      line-height: 1.5;
-    }
+    .ul-clean { margin: 0; padding-left: 16px; font-size: 12px; color: var(--muted); line-height: 1.5; }
     .mono-box {
       font-family: var(--mono);
       font-size: 11.5px;
@@ -173,15 +159,11 @@
     }
 
     .center-stack { display: flex; flex-direction: column; gap: 12px; }
-    .top-row {
-      display: grid;
-      grid-template-columns: 1.35fr 0.9fr 0.75fr;
-      gap: 10px;
-    }
+    .top-row { display: grid; grid-template-columns: 1.35fr 0.9fr 0.75fr; gap: 10px; }
     @media (max-width: 900px) { .top-row { grid-template-columns: 1fr; } }
 
     .pipeline-frame {
-      background: rgba(11, 43, 61, 0.72);
+      background: rgba(11, 43, 61, 0.78);
       border: 1.5px solid var(--border-hi);
       border-radius: 14px;
       padding: 14px;
@@ -189,44 +171,77 @@
       gap: 10px;
     }
     .pipeline-header {
-      text-align: center;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
       font-size: 12px;
       font-weight: 800;
       letter-spacing: 0.09em;
       text-transform: uppercase;
       color: #e0f7ff;
     }
-    .nodes-5 {
+    .flow-track {
       display: grid;
       grid-template-columns: repeat(5, minmax(0, 1fr));
       gap: 8px;
+      position: relative;
     }
-    @media (max-width: 900px) { .nodes-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 900px) { .flow-track { grid-template-columns: 1fr; } }
     .node-box {
-      background: rgba(7, 27, 40, 0.88);
-      border: 1px solid rgba(125, 211, 252, 0.35);
-      border-radius: 10px;
-      padding: 10px 9px;
+      position: relative;
+      background: rgba(7, 27, 40, 0.92);
+      border: 1.5px solid rgba(125, 211, 252, 0.4);
+      border-radius: 11px;
+      padding: 11px 10px;
       display: grid;
       gap: 5px;
       cursor: pointer;
+      text-align: left;
+      transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
     }
-    .node-box.active { border-color: var(--mint); box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.4); }
+    .node-box:hover {
+      transform: translateY(-2px);
+      border-color: var(--mint);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+    }
+    .node-box.active { border-color: var(--mint); box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.5); }
     .node-num { font-size: 12px; font-weight: 800; color: #f8fcff; }
     .node-sub { font-size: 10.5px; color: var(--teal); font-weight: 600; }
     .node-status { font-size: 10.5px; color: var(--mint); font-family: var(--mono); }
     .node-bullets { margin: 0; padding-left: 13px; font-size: 10.5px; color: var(--muted); line-height: 1.38; }
+    .node-cta { font-size: 10.5px; font-family: var(--mono); color: #bae6fd; margin-top: 2px; }
+
+    .deep-view {
+      background: rgba(6, 22, 33, 0.94);
+      border: 1.5px solid var(--mint);
+      border-radius: 14px;
+      padding: 16px;
+      display: none;
+      gap: 12px;
+    }
+    .deep-view.open { display: grid; }
+    .deep-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid rgba(125, 211, 252, 0.25);
+      padding-bottom: 10px;
+    }
+    .deep-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 900px) { .deep-grid { grid-template-columns: 1fr; } }
 
     .doc-card {
-      background: rgba(7, 25, 37, 0.78);
+      background: rgba(7, 25, 37, 0.8);
       border: 1px solid var(--border);
-      border-radius: 12px;
+      border-radius: 11px;
       padding: 10px 12px;
       display: grid;
-      gap: 4px;
+      gap: 3px;
       cursor: pointer;
     }
-    .doc-card.active { border-color: var(--teal); background: rgba(16, 54, 76, 0.88); }
+    .doc-card.active { border-color: var(--teal); background: rgba(16, 54, 76, 0.92); }
     .doc-name { font-family: var(--mono); font-size: 12px; font-weight: 700; color: #7dd3fc; }
     .doc-desc { font-size: 11px; color: var(--muted); line-height: 1.35; }
 
@@ -241,7 +256,7 @@
       border-radius: 10px;
       padding: 12px;
       overflow-x: auto;
-      min-height: 160px;
+      min-height: 190px;
     }
     .md-box {
       background: #041018;
@@ -307,7 +322,8 @@
 
     <nav class="toolbar" aria-label="Workspace controls">
       <div class="toolbar-group">
-        <button id="backBtn" type="button" disabled>&larr; Back</button>
+        <button id="backBtn" class="nav-btn" type="button" style="display:none;">&larr; Back</button>
+        <button id="homeBtn" class="nav-btn" type="button" style="display:none;">Main Page</button>
         <input id="repoInput" class="repo-in" type="text" value="vipin2007/springboot-demo-mcp" placeholder="owner/repo or local path" />
         <input id="refInput" class="ref-in" type="text" placeholder="--ref" />
         <select id="layerSelect">
@@ -329,7 +345,6 @@
     <section class="drawer" id="aiDrawer"></section>
 
     <main class="blueprint-grid" id="blueprintGrid">
-      <!-- LEFT: INPUT SOURCE & TARGET REPOSITORY -->
       <aside class="panel" id="leftPanel">
         <div class="panel-head">
           <span class="panel-title">Input Source</span>
@@ -363,10 +378,9 @@
         </div>
       </aside>
 
-      <!-- CENTER: WORKSPACE, 5-NODE PIPELINE, TABS & MERMAID -->
       <section class="panel" id="centerPanel">
         <div class="panel-head">
-          <span class="panel-title">Environment &amp; 5-Node LangGraph Pipeline</span>
+          <span class="panel-title" id="centerTitle">Environment &amp; 5-Node LangGraph Pipeline</span>
           <div class="panel-actions">
             <button id="centerExpandBtn" class="mini" type="button">Expand</button>
             <button id="centerShrinkBtn" class="mini" type="button">Shrink</button>
@@ -395,45 +409,52 @@
           </div>
 
           <div class="pipeline-frame">
-            <div class="pipeline-header">The 5-Node LangGraph Pipeline</div>
-            <div class="nodes-5">
-              <div class="node-box active" data-tab="overview">
-                <div class="node-num">1. DISCOVER</div>
+            <div class="pipeline-header">
+              <span>The 5-Node LangGraph Pipeline</span>
+              <span style="font-size:11px;color:var(--mint);font-family:var(--mono);">Click any box for deep flow</span>
+            </div>
+            <div class="flow-track">
+              <button class="node-box active" data-node="discover" type="button">
+                <div class="node-num">1. DISCOVER &rarr;</div>
                 <div class="node-sub">Deterministic Walk</div>
                 <div class="node-status" id="st-discover">Ready</div>
                 <ul class="node-bullets">
                   <li>Classify layers</li>
                   <li>Skip build/git dirs</li>
                 </ul>
-              </div>
-              <div class="node-box" data-tab="architecture">
-                <div class="node-num">2. PROFILE</div>
+                <span class="node-cta">Inspect deep flow</span>
+              </button>
+              <button class="node-box" data-node="profile" type="button">
+                <div class="node-num">2. PROFILE &rarr;</div>
                 <div class="node-sub">No LLM</div>
                 <div class="node-status" id="st-profile">Ready</div>
                 <ul class="node-bullets">
                   <li>Parse <code>pom.xml</code></li>
                   <li>Call edges &amp; DB</li>
                 </ul>
-              </div>
-              <div class="node-box" data-tab="code">
-                <div class="node-num">3. SUMMARIZE</div>
+                <span class="node-cta">Inspect deep flow</span>
+              </button>
+              <button class="node-box" data-node="summarize" type="button">
+                <div class="node-num">3. SUMMARIZE &rarr;</div>
                 <div class="node-sub">LLM Batches</div>
                 <div class="node-status" id="st-summarize">Ready</div>
                 <ul class="node-bullets">
                   <li>Compact digests</li>
                   <li>Hash cache &amp; caps</li>
                 </ul>
-              </div>
-              <div class="node-box" data-tab="flows">
-                <div class="node-num">4. RENDER</div>
+                <span class="node-cta">Inspect deep flow</span>
+              </button>
+              <button class="node-box" data-node="render" type="button">
+                <div class="node-num">4. RENDER &rarr;</div>
                 <div class="node-sub">Markdown &amp; Mermaid</div>
                 <div class="node-status" id="st-render">Ready</div>
                 <ul class="node-bullets">
                   <li>5 doc artifacts</li>
                   <li>Sequence flows</li>
                 </ul>
-              </div>
-              <div class="node-box" data-tab="verify">
+                <span class="node-cta">Inspect deep flow</span>
+              </button>
+              <button class="node-box" data-node="verify" type="button">
                 <div class="node-num">5. VERIFY</div>
                 <div class="node-sub">Grounding Gate</div>
                 <div class="node-status" id="st-verify">Ready</div>
@@ -441,9 +462,38 @@
                   <li>Verify symbols</li>
                   <li>Flag gaps</li>
                 </ul>
-              </div>
+                <span class="node-cta">Inspect deep flow</span>
+              </button>
             </div>
           </div>
+
+          <section class="deep-view" id="deepNodeView" aria-live="polite">
+            <div class="deep-head">
+              <div>
+                <div class="mono-box" style="display:inline-block;padding:4px 8px;" id="deepNodeBadge">NODE DEEP FLOW</div>
+                <h3 style="margin:6px 0 0;font-size:16px;" id="deepNodeTitle"></h3>
+              </div>
+              <div style="display:flex;gap:8px;">
+                <button id="deepAskAiBtn" class="accent" type="button">Ask AI About Block</button>
+                <button id="deepBackBtn" class="nav-btn" type="button">&larr; Back to Main</button>
+              </div>
+            </div>
+            <div class="mermaid-wrap"><pre class="mermaid" id="deepMermaidDiagram"></pre></div>
+            <div class="deep-grid">
+              <div class="subcard">
+                <h3>Inputs &amp; Preconditions</h3>
+                <ul class="ul-clean" id="deepInputs"></ul>
+              </div>
+              <div class="subcard">
+                <h3>Internal Steps</h3>
+                <ul class="ul-clean" id="deepSteps"></ul>
+              </div>
+              <div class="subcard">
+                <h3>Outputs &amp; Matched Files</h3>
+                <ul class="ul-clean" id="deepOutputs"></ul>
+              </div>
+            </div>
+          </section>
 
           <div class="tabs" role="tablist">
             <button class="tab active" data-tab="overview" type="button">OVERVIEW.md</button>
@@ -461,7 +511,6 @@
         </div>
       </section>
 
-      <!-- RIGHT: GENERATED OUTPUT DOCUMENTATION + COMPONENTS + Q&A -->
       <aside class="panel" id="rightPanel">
         <div class="panel-head">
           <span class="panel-title">Generated Docs &amp; Q&amp;A</span>
