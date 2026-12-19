@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Repo Explainer Agent — Architecture Blueprint</title>
+  <title>Repo Explainer Agent — Code Flow Atlas</title>
   <style>
     :root {
       --bg-top: #071925;
       --bg-mid: #0a2434;
       --bg-bot: #05111a;
-      --card: rgba(12, 34, 48, 0.88);
-      --card-hi: rgba(18, 52, 72, 0.94);
+      --card: rgba(12, 34, 48, 0.9);
+      --card-hi: rgba(18, 52, 72, 0.95);
       --border: rgba(93, 182, 212, 0.36);
-      --border-hi: rgba(125, 211, 252, 0.72);
+      --border-hi: rgba(125, 211, 252, 0.75);
       --text: #eef6fb;
       --muted: #a6c4d6;
       --teal: #38bdf8;
@@ -32,7 +32,7 @@
         linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 45%, var(--bg-bot) 100%);
     }
     .shell {
-      max-width: 1480px;
+      max-width: 1500px;
       margin: 0 auto;
       padding: 18px 24px 44px;
       display: grid;
@@ -87,14 +87,14 @@
 
     .blueprint-grid {
       display: grid;
-      grid-template-columns: 265px minmax(0, 1fr) 265px;
+      grid-template-columns: 265px minmax(0, 1fr) 295px;
       gap: 14px;
       align-items: stretch;
     }
     .blueprint-grid.left-focus { grid-template-columns: minmax(0, 1fr) 62px 62px; }
     .blueprint-grid.center-focus { grid-template-columns: 62px minmax(0, 1fr) 62px; }
     .blueprint-grid.right-focus { grid-template-columns: 62px 62px minmax(0, 1fr); }
-    @media (max-width: 1120px) {
+    @media (max-width: 1140px) {
       .blueprint-grid,
       .blueprint-grid.left-focus,
       .blueprint-grid.center-focus,
@@ -130,7 +130,7 @@
     .panel-actions { display: flex; gap: 4px; }
 
     .subcard {
-      background: rgba(7, 25, 37, 0.76);
+      background: rgba(7, 25, 37, 0.78);
       border: 1px solid rgba(125, 211, 252, 0.24);
       border-radius: 11px;
       padding: 12px;
@@ -163,7 +163,7 @@
     @media (max-width: 900px) { .top-row { grid-template-columns: 1fr; } }
 
     .pipeline-frame {
-      background: rgba(11, 43, 61, 0.78);
+      background: rgba(11, 43, 61, 0.8);
       border: 1.5px solid var(--border-hi);
       border-radius: 14px;
       padding: 14px;
@@ -211,7 +211,7 @@
     .node-cta { font-size: 10.5px; font-family: var(--mono); color: #bae6fd; margin-top: 2px; }
 
     .deep-view {
-      background: rgba(6, 22, 33, 0.94);
+      background: rgba(6, 22, 33, 0.95);
       border: 1.5px solid var(--mint);
       border-radius: 14px;
       padding: 16px;
@@ -228,26 +228,47 @@
       border-bottom: 1px solid rgba(125, 211, 252, 0.25);
       padding-bottom: 10px;
     }
+    .connected-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .conn-btn {
+      background: #0d2e42;
+      border: 1px solid var(--teal);
+      color: #e0f2fe;
+      font-size: 11.5px;
+      font-family: var(--mono);
+      padding: 5px 10px;
+      border-radius: 8px;
+    }
+    .conn-btn.upstream { border-color: var(--amber); color: #fef3c7; }
+    .conn-btn.downstream { border-color: var(--mint); color: #d1fae5; }
     .deep-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
     @media (max-width: 900px) { .deep-grid { grid-template-columns: 1fr; } }
 
-    .doc-card {
-      background: rgba(7, 25, 37, 0.8);
+    .flow-node-card {
+      background: rgba(7, 25, 37, 0.85);
       border: 1px solid var(--border);
       border-radius: 11px;
       padding: 10px 12px;
       display: grid;
-      gap: 3px;
+      gap: 4px;
       cursor: pointer;
+      text-align: left;
+      width: 100%;
     }
-    .doc-card.active { border-color: var(--teal); background: rgba(16, 54, 76, 0.92); }
-    .doc-name { font-family: var(--mono); font-size: 12px; font-weight: 700; color: #7dd3fc; }
-    .doc-desc { font-size: 11px; color: var(--muted); line-height: 1.35; }
+    .flow-node-card:hover { border-color: var(--mint); }
+    .flow-node-card.active { border-color: var(--teal); background: rgba(16, 54, 76, 0.94); }
+    .flow-node-title { font-family: var(--mono); font-size: 12px; font-weight: 700; color: #7dd3fc; }
+    .flow-node-meta { font-size: 11px; color: var(--muted); line-height: 1.35; }
+    .flow-node-edges { font-size: 10.5px; font-family: var(--mono); color: var(--mint); }
 
     .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
     .tab { padding: 5px 9px; font-size: 11.5px; font-family: var(--mono); background: var(--bg-top); color: var(--muted); }
     .tab.active { color: #05111a; background: var(--teal); border-color: var(--teal); }
-    .viewer-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(240px, 0.8fr); gap: 12px; }
+    .viewer-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(240px, 0.75fr); gap: 12px; }
     @media (max-width: 900px) { .viewer-grid { grid-template-columns: 1fr; } }
     .mermaid-wrap {
       background: #041018;
@@ -255,7 +276,7 @@
       border-radius: 10px;
       padding: 12px;
       overflow-x: auto;
-      min-height: 190px;
+      min-height: 200px;
     }
     .md-box {
       background: #041018;
@@ -315,14 +336,14 @@
 <body>
   <div class="shell">
     <header class="hero">
-      <h1 id="heroTitle">Target Project Architecture</h1>
-      <p id="heroSubtitle">Select any repository (Java, Spring Boot, React, AI-Agent, Node.js, Python) to inspect its layers &amp; flows</p>
+      <h1 id="heroTitle">Target Project Code Flow</h1>
+      <p id="heroSubtitle">General structure &amp; execution flow for any selected repository — click any node to dive deep and traverse connected flows</p>
     </header>
 
     <nav class="toolbar" aria-label="Workspace controls">
       <div class="toolbar-group">
         <button id="backBtn" class="nav-btn" type="button" style="display:none;">&larr; Back</button>
-        <button id="homeBtn" class="nav-btn" type="button" style="display:none;">Main Page</button>
+        <button id="homeBtn" class="nav-btn" type="button" style="display:none;">Main Flow</button>
         <input id="repoInput" class="repo-in" type="text" value="vipin2007/springboot-demo-mcp" placeholder="owner/repo or local path" />
         <input id="refInput" class="ref-in" type="text" placeholder="--ref" />
         <select id="layerSelect">
@@ -348,7 +369,7 @@
     <main class="blueprint-grid" id="blueprintGrid">
       <aside class="panel" id="leftPanel">
         <div class="panel-head">
-          <span class="panel-title">Selected Project</span>
+          <span class="panel-title">Project Structure</span>
           <div class="panel-actions">
             <button id="leftExpandBtn" class="mini" type="button">Expand</button>
             <button id="leftShrinkBtn" class="mini" type="button">Shrink</button>
@@ -356,19 +377,19 @@
         </div>
         <div class="panel-body" style="display:grid;gap:12px;">
           <div class="subcard">
-            <h3>Repository Target</h3>
+            <h3>Target Repository</h3>
             <div class="kv"><strong>Project:</strong> <span id="heroRepo">vipin2007/springboot-demo-mcp</span></div>
             <div class="kv"><strong>Stack:</strong> <span id="stackLabel">Auto-detected</span></div>
             <div class="kv"><strong>Source:</strong> <span id="sourceLabel">pending</span></div>
           </div>
           <div class="subcard">
-            <h3>Detected Layers &amp; Files</h3>
+            <h3>Folder &amp; Layer Tree</h3>
             <ul class="ul-clean" id="detectedLayersList">
-              <li>Run Explain Repo to inspect target files</li>
+              <li>Run Explain Repo to inspect folder &amp; flow layers</li>
             </ul>
           </div>
           <div class="subcard">
-            <h3>Analysis Telemetry</h3>
+            <h3>Flow Telemetry</h3>
             <div class="kv" id="statusLine">Status: Idle</div>
             <div class="kv" id="tokenLine">Tokens: logged</div>
             <div class="kv" id="verifyLine">Verify: pending</div>
@@ -378,7 +399,7 @@
 
       <section class="panel" id="centerPanel">
         <div class="panel-head">
-          <span class="panel-title" id="centerTitle">Project Architecture &amp; Analysis Flow</span>
+          <span class="panel-title" id="centerTitle">General Code Flow &amp; Stage Graph</span>
           <div class="panel-actions">
             <button id="centerExpandBtn" class="mini" type="button">Expand</button>
             <button id="centerShrinkBtn" class="mini" type="button">Shrink</button>
@@ -387,59 +408,59 @@
         <div class="panel-body center-stack">
           <div class="top-row">
             <div class="subcard">
-              <h3>Project Purpose</h3>
+              <h3>Project Summary</h3>
               <div class="kv" id="projectPurposeText">Select a repository and click Explain Repo.</div>
             </div>
             <div class="subcard">
-              <h3>Entrypoints &amp; Runtime</h3>
+              <h3>Entrypoints &amp; Boundaries</h3>
               <div class="kv" id="entrypointsText">Detecting entrypoints, manifests, and modules...</div>
             </div>
             <div class="subcard">
-              <h3>CLI Invocation</h3>
+              <h3>CLI Command</h3>
               <div class="mono-box" id="cliSnippet">python -m explainer --repo &lt;target&gt;</div>
             </div>
           </div>
 
           <div class="pipeline-frame">
             <div class="pipeline-header">
-              <span id="flowFrameTitle">Project Module &amp; Stage Flow</span>
-              <span style="font-size:11px;color:var(--mint);font-family:var(--mono);">Click any box for deep flow</span>
+              <span id="flowFrameTitle">General Project Code Flow (Click Any Stage to Dive Deep)</span>
+              <span style="font-size:11px;color:var(--mint);font-family:var(--mono);">Bidirectional drilldown</span>
             </div>
             <div class="flow-track" id="flowTrack">
-              <button class="node-box active" data-node="discover" type="button">
-                <div class="node-num">1. ENTRY &amp; FILES &rarr;</div>
-                <div class="node-sub" id="n-sub-discover">Repository Walk</div>
-                <div class="node-status" id="st-discover">Ready</div>
-                <ul class="node-bullets" id="n-list-discover"><li>Scan files</li><li>Filter ignores</li></ul>
-                <span class="node-cta">Inspect deep flow</span>
+              <button class="node-box active" data-node="stage-0" type="button">
+                <div class="node-num">1. ENTRYPOINTS &rarr;</div>
+                <div class="node-sub" id="n-sub-0">CLI / Routes / UI</div>
+                <div class="node-status" id="st-0">Ready</div>
+                <ul class="node-bullets" id="n-list-0"><li>Incoming calls</li><li>Config wiring</li></ul>
+                <span class="node-cta">Deep dive &amp; edges</span>
               </button>
-              <button class="node-box" data-node="profile" type="button">
-                <div class="node-num">2. STRUCTURE &rarr;</div>
-                <div class="node-sub" id="n-sub-profile">Manifests &amp; Edges</div>
-                <div class="node-status" id="st-profile">Ready</div>
-                <ul class="node-bullets" id="n-list-profile"><li>Parse deps</li><li>Map calls</li></ul>
-                <span class="node-cta">Inspect deep flow</span>
+              <button class="node-box" data-node="stage-1" type="button">
+                <div class="node-num">2. ORCHESTRATION &rarr;</div>
+                <div class="node-sub" id="n-sub-1">Controllers / Graphs</div>
+                <div class="node-status" id="st-1">Ready</div>
+                <ul class="node-bullets" id="n-list-1"><li>Request routing</li><li>Guards &amp; auth</li></ul>
+                <span class="node-cta">Deep dive &amp; edges</span>
               </button>
-              <button class="node-box" data-node="summarize" type="button">
-                <div class="node-num">3. CORE LOGIC &rarr;</div>
-                <div class="node-sub" id="n-sub-summarize">Domain Modules</div>
-                <div class="node-status" id="st-summarize">Ready</div>
-                <ul class="node-bullets" id="n-list-summarize"><li>Summarize units</li><li>Track gaps</li></ul>
-                <span class="node-cta">Inspect deep flow</span>
+              <button class="node-box" data-node="stage-2" type="button">
+                <div class="node-num">3. DOMAIN LOGIC &rarr;</div>
+                <div class="node-sub" id="n-sub-2">Services / Agents</div>
+                <div class="node-status" id="st-2">Ready</div>
+                <ul class="node-bullets" id="n-list-2"><li>Core rules</li><li>Transforms</li></ul>
+                <span class="node-cta">Deep dive &amp; edges</span>
               </button>
-              <button class="node-box" data-node="render" type="button">
+              <button class="node-box" data-node="stage-3" type="button">
                 <div class="node-num">4. DATA &amp; I/O &rarr;</div>
-                <div class="node-sub" id="n-sub-render">APIs / UI / Docs</div>
-                <div class="node-status" id="st-render">Ready</div>
-                <ul class="node-bullets" id="n-list-render"><li>Trace flows</li><li>Render specs</li></ul>
-                <span class="node-cta">Inspect deep flow</span>
+                <div class="node-sub" id="n-sub-3">Repos / APIs / DB</div>
+                <div class="node-status" id="st-3">Ready</div>
+                <ul class="node-bullets" id="n-list-3"><li>Persistence</li><li>External calls</li></ul>
+                <span class="node-cta">Deep dive &amp; edges</span>
               </button>
-              <button class="node-box" data-node="verify" type="button">
-                <div class="node-num">5. VERIFY</div>
-                <div class="node-sub" id="n-sub-verify">Grounding Gate</div>
-                <div class="node-status" id="st-verify">Ready</div>
-                <ul class="node-bullets" id="n-list-verify"><li>Check symbols</li><li>Flag gaps</li></ul>
-                <span class="node-cta">Inspect deep flow</span>
+              <button class="node-box" data-node="stage-4" type="button">
+                <div class="node-num">5. TESTS &amp; OPS</div>
+                <div class="node-sub" id="n-sub-4">Checks &amp; Build</div>
+                <div class="node-status" id="st-4">Ready</div>
+                <ul class="node-bullets" id="n-list-4"><li>Test suites</li><li>Deploy specs</li></ul>
+                <span class="node-cta">Deep dive &amp; edges</span>
               </button>
             </div>
           </div>
@@ -447,86 +468,65 @@
           <section class="deep-view" id="deepNodeView" aria-live="polite">
             <div class="deep-head">
               <div>
-                <div class="mono-box" style="display:inline-block;padding:4px 8px;" id="deepNodeBadge">STAGE DEEP FLOW</div>
+                <div class="mono-box" style="display:inline-block;padding:4px 8px;" id="deepNodeBadge">DEEP CODE FLOW</div>
                 <h3 style="margin:6px 0 0;font-size:16px;" id="deepNodeTitle"></h3>
               </div>
-              <div style="display:flex;gap:8px;">
-                <button id="deepAskAiBtn" class="accent" type="button">Ask AI About Block</button>
-                <button id="deepBackBtn" class="nav-btn" type="button">&larr; Back to Main</button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button id="prevStageBtn" class="nav-btn" type="button">&larr; Prev Flow</button>
+                <button id="nextStageBtn" class="nav-btn" type="button">Next Flow &rarr;</button>
+                <button id="deepAskAiBtn" class="accent" type="button">Ask AI About Flow</button>
+                <button id="deepBackBtn" class="nav-btn" type="button">Main Flow</button>
               </div>
             </div>
+            <div class="connected-strip" id="connectedFlowsStrip"></div>
             <div class="mermaid-wrap"><pre class="mermaid" id="deepMermaidDiagram"></pre></div>
             <div class="deep-grid">
               <div class="subcard">
-                <h3>Files in This Block</h3>
+                <h3>Connected Files</h3>
                 <ul class="ul-clean" id="deepInputs"></ul>
               </div>
               <div class="subcard">
-                <h3>Execution &amp; Data Steps</h3>
+                <h3>Flow Walkthrough</h3>
                 <ul class="ul-clean" id="deepSteps"></ul>
               </div>
               <div class="subcard">
-                <h3>Dependencies &amp; Gaps</h3>
+                <h3>Boundaries &amp; Gaps</h3>
                 <ul class="ul-clean" id="deepOutputs"></ul>
               </div>
             </div>
           </section>
 
           <div class="tabs" role="tablist">
-            <button class="tab active" data-tab="overview" type="button">OVERVIEW.md</button>
-            <button class="tab" data-tab="architecture" type="button">ARCHITECTURE.md</button>
-            <button class="tab" data-tab="flows" type="button">FLOWS.md</button>
-            <button class="tab" data-tab="code" type="button">CODE_EXPLAINED.md</button>
-            <button class="tab" data-tab="glossary" type="button">GLOSSARY.md</button>
-            <button class="tab" data-tab="verify" type="button">Verify &amp; Gaps</button>
+            <button class="tab active" data-tab="flow" type="button">FLOW GRAPH</button>
+            <button class="tab" data-tab="sequence" type="button">SEQUENCE</button>
+            <button class="tab" data-tab="structure" type="button">STRUCTURE</button>
+            <button class="tab" data-tab="modules" type="button">MODULES</button>
+            <button class="tab" data-tab="verify" type="button">GAPS &amp; CHECKS</button>
           </div>
 
           <div class="viewer-grid">
             <div class="mermaid-wrap"><pre class="mermaid" id="mermaidDiagram"></pre></div>
-            <div class="md-box" id="docViewer">Run Explain Repo or Dry Run to inspect the selected project.</div>
+            <div class="md-box" id="docViewer">Run Explain Repo or Dry Run to inspect the selected project's code flow.</div>
           </div>
         </div>
       </section>
 
       <aside class="panel" id="rightPanel">
         <div class="panel-head">
-          <span class="panel-title">Project Modules &amp; Q&amp;A</span>
+          <span class="panel-title">Flow Nodes &amp; Q&amp;A</span>
           <div class="panel-actions">
             <button id="rightExpandBtn" class="mini" type="button">Expand</button>
             <button id="rightShrinkBtn" class="mini" type="button">Shrink</button>
           </div>
         </div>
         <div class="panel-body" style="display:grid;gap:10px;">
-          <div class="doc-card active" data-tab="overview">
-            <div class="doc-name">OVERVIEW.md</div>
-            <div class="doc-desc">Target project summary &amp; stack</div>
-          </div>
-          <div class="doc-card" data-tab="architecture">
-            <div class="doc-name">ARCHITECTURE.md</div>
-            <div class="doc-desc">Modules &amp; dependency diagram</div>
-          </div>
-          <div class="doc-card" data-tab="flows">
-            <div class="doc-name">FLOWS.md</div>
-            <div class="doc-desc">Runtime sequence flow</div>
-          </div>
-          <div class="doc-card" data-tab="code">
-            <div class="doc-name">CODE_EXPLAINED.md</div>
-            <div class="doc-desc">Module-by-module breakdown</div>
-          </div>
-          <div class="doc-card" data-tab="glossary">
-            <div class="doc-name">GLOSSARY.md</div>
-            <div class="doc-desc">Terms found in target project</div>
-          </div>
-
-          <div class="subcard">
-            <h3>Detected Modules</h3>
-            <div id="componentsList" style="display:grid;gap:6px;"></div>
-          </div>
+          <div class="kv">Click any flow node below to deep-dive and jump to connected upstream/downstream flows:</div>
+          <div id="componentsList" style="display:grid;gap:6px;"></div>
 
           <div class="qa-box">
-            <input id="questionInput" type="text" placeholder="Ask about selected project/module..." />
+            <input id="questionInput" type="text" placeholder="Trace data flow or ask about selected node..." />
             <button id="askBtn" type="button">Ask Agent</button>
-            <div class="qa-out" id="answerBox">Select a module above and ask a question.</div>
+            <div class="qa-out" id="answerBox">Select a flow node above and ask a question.</div>
           </div>
         </div>
       </aside>
@@ -539,7 +539,7 @@
           <li>No ungrounded claims or gaps recorded yet.</li>
         </ul>
         <ul class="ul-clean" id="runSummaryList">
-          <li>Target-first mode: renders only the selected repository's stack, modules, and flows.</li>
+          <li>Code-flow mode: displays project structure &amp; connected flows with bidirectional drilldown.</li>
         </ul>
       </div>
     </section>
