@@ -1,60 +1,313 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Repo Explainer Agent</title>
-  <script type="module">
-    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
-    mermaid.initialize({ startOnLoad: false, theme: "default" });
-    window.__mermaid = mermaid;
-  </script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Repo Explainer Agent — 5-Node Architecture Studio</title>
   <style>
-    body { font-family: system-ui, sans-serif; margin: 0; background: #f6f8fa; color: #1f2328; }
-    header { background: #fff; border-bottom: 1px solid #d0d7de; padding: 12px 20px; display: flex; gap: 8px; flex-wrap: wrap; }
-    input { padding: 8px 10px; border: 1px solid #8c959f; border-radius: 6px; min-width: 340px; }
-    button { padding: 8px 14px; border: 1px solid #1f2328; border-radius: 6px; background: #1f2328; color: #fff; cursor: pointer; }
-    button.secondary { background: #fff; color: #1f2328; }
-    .breadcrumbs { padding: 10px 20px; background: #eef2f6; font-size: 14px; display: flex; gap: 6px; flex-wrap: wrap; }
-    .layout { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; padding: 16px 20px; }
-    .card { background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
-    .node-item { border: 1px solid #d0d7de; border-radius: 6px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; }
-    .node-item:hover { border-color: #0969da; background: #f6f8fa; }
-    .meta { font-size: 12px; color: #57606a; }
-    pre { background: #f6f8fa; padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 12px; }
+    :root {
+      --bg: #0b101b;
+      --panel: #111827;
+      --panel-2: #172033;
+      --border: #263248;
+      --text: #e5edf7;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: radial-gradient(circle at 15% 0%, #132238 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(10px);
+      background: rgba(11, 16, 27, 0.88);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+    }
+    .topbar {
+      max-width: 1380px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--accent-2);
+      box-shadow: 0 0 12px var(--accent-2);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      flex: 1;
+      max-width: 960px;
+    }
+    input, select, button {
+      font-family: var(--sans);
+      font-size: 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      padding: 8px 12px;
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+    input.repo-input { flex: 1; min-width: 240px; font-family: var(--mono); }
+    input.ref-input { width: 120px; font-family: var(--mono); }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover { border-color: var(--accent); }
+    button:active { transform: translateY(1px); }
+    button.primary {
+      background: linear-gradient(135deg, #0284c7, #0ea5e9);
+      border-color: transparent;
+      color: #fff;
+    }
+    button.secondary { background: var(--panel-2); color: var(--text); }
+
+    .container {
+      max-width: 1380px;
+      margin: 20px auto;
+      padding: 0 24px 40px;
+      display: grid;
+      gap: 16px;
+    }
+    .pipeline-bar {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .node-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .node-card .step {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .node-card .name { font-weight: 600; font-size: 13px; }
+    .node-card .meta { font-size: 11px; color: var(--accent-2); }
+
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .pill {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-family: var(--mono);
+      color: var(--text);
+    }
+    .pill.ok { border-color: rgba(52, 211, 153, 0.45); color: var(--accent-2); }
+    .pill.warn { border-color: rgba(251, 191, 36, 0.45); color: var(--warn); }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 1000px) {
+      .pipeline-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .workspace { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .card h2, .card h3 { margin: 0 0 10px; font-size: 15px; letter-spacing: -0.01em; }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+    }
+    .tab {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      padding: 6px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+    }
+    .tab.active {
+      background: var(--panel-2);
+      border-color: var(--border);
+      color: var(--accent);
+    }
+    .diagram-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      overflow-x: auto;
+      margin: 12px 0;
+    }
+    .walkthrough {
+      margin: 0;
+      padding-left: 18px;
+      display: grid;
+      gap: 8px;
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .comp-list { display: grid; gap: 8px; }
+    .comp-item {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px 12px;
+      cursor: pointer;
+      transition: border-color 0.15s ease;
+    }
+    .comp-item:hover, .comp-item.selected { border-color: var(--accent); }
+    .comp-title { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--accent); }
+    .comp-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+    .qa-box { display: grid; gap: 10px; margin-top: 16px; }
+    .qa-answer {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 12px;
+      font-size: 13px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      min-height: 76px;
+    }
+    .muted { color: var(--muted); font-size: 13px; line-height: 1.55; }
+    code { font-family: var(--mono); font-size: 12px; color: var(--accent); }
   </style>
 </head>
 <body>
   <header>
-    <input id="sourceInput" value="vipin2007/springboot-demo-mcp" placeholder="Local path or GitHub URL / owner/repo" />
-    <button id="analyzeBtn">Explain Repo</button>
+    <div class="topbar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>Repo Explainer Agent</span>
+      </div>
+      <div class="controls">
+        <input id="repoInput" class="repo-input" type="text" value="vipin2007/springboot-demo-mcp" placeholder="owner/repo or local path" />
+        <input id="refInput" class="ref-input" type="text" placeholder="--ref (main)" />
+        <select id="layerSelect" title="Layer filter">
+          <option value="">All layers</option>
+          <option value="controller">controller</option>
+          <option value="service">service</option>
+          <option value="repository">repository</option>
+        </select>
+        <button id="dryRunBtn" class="secondary" type="button">Dry Run</button>
+        <button id="explainBtn" class="primary" type="button">Explain Repo</button>
+      </div>
+    </div>
   </header>
-  <div id="breadcrumbs" class="breadcrumbs">Ready</div>
-  <div class="layout">
-    <div>
+
+  <main class="container">
+    <section class="pipeline-bar" aria-label="5-node LangGraph pipeline">
+      <div class="node-card" data-node="discover"><span class="step">01 · Deterministic</span><span class="name">discover</span><span class="meta" id="node-discover">Ready</span></div>
+      <div class="node-card" data-node="profile"><span class="step">02 · No LLM</span><span class="name">profile</span><span class="meta" id="node-profile">Ready</span></div>
+      <div class="node-card" data-node="summarize"><span class="step">03 · Batched LLM</span><span class="name">summarize</span><span class="meta" id="node-summarize">Ready</span></div>
+      <div class="node-card" data-node="render"><span class="step">04 · Markdown</span><span class="name">render</span><span class="meta" id="node-render">Ready</span></div>
+      <div class="node-card" data-node="verify"><span class="step">05 · Grounding Gate</span><span class="name">verify</span><span class="meta" id="node-verify">Ready</span></div>
+    </section>
+
+    <section class="meta-strip" id="metaStrip">
+      <span class="pill" id="statusPill">Idle</span>
+      <span class="pill" id="repoPill">repo: —</span>
+      <span class="pill" id="modePill">engine: 5-node</span>
+      <span class="pill" id="tokenPill">tokens: logged</span>
+    </section>
+
+    <section class="workspace">
       <div class="card">
-        <h2 id="title">Overview</h2>
-        <p id="summary">Enter a local folder path or GitHub repository above.</p>
-        <div id="diagram"></div>
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="overview" type="button">OVERVIEW.md</button>
+          <button class="tab" data-tab="architecture" type="button">ARCHITECTURE.md</button>
+          <button class="tab" data-tab="flows" type="button">FLOWS.md</button>
+          <button class="tab" data-tab="code" type="button">CODE_EXPLAINED.md</button>
+          <button class="tab" data-tab="glossary" type="button">GLOSSARY.md</button>
+          <button class="tab" data-tab="verify" type="button">Verify & Gaps</button>
+        </div>
+
+        <div id="tabContent">
+          <h2 id="overviewTitle">Select a repository and click Explain Repo</h2>
+          <p class="muted" id="overviewSummary"></p>
+          <div class="diagram-box">
+            <pre class="mermaid" id="mermaidDiagram">flowchart LR
+  A[discover] --> B[profile]
+  B --> C[summarize]
+  C --> D[render]
+  D --> E[verify]</pre>
+          </div>
+          <h3>Layer & Execution Walkthrough</h3>
+          <ol class="walkthrough" id="walkthroughList"></ol>
+        </div>
       </div>
-      <div class="card">
-        <h3>Clickable Components</h3>
-        <div id="nodesList"></div>
-      </div>
-    </div>
-    <div>
-      <div class="card">
-        <h3>Step-by-Step Walkthrough</h3>
-        <ol id="stepsList"></ol>
-      </div>
-      <div class="card">
-        <h3>Ask About Selected Component</h3>
-        <input id="questionInput" style="width: 100%; min-width: 0; box-sizing: border-box; margin-bottom: 8px;" placeholder="e.g., Trace error handling and concurrency" />
-        <button id="askBtn" class="secondary">Ask Agent</button>
-        <pre id="answerBox"></pre>
-      </div>
-    </div>
-  </div>
+
+      <aside class="card">
+        <h3>Components & Call Graph</h3>
+        <div class="comp-list" id="componentsList"></div>
+
+        <div class="qa-box">
+          <h3>Ask About Selected Component</h3>
+          <input id="questionInput" type="text" placeholder="e.g., Trace controller -> service -> repository flow" />
+          <button id="askBtn" class="secondary" type="button">Ask Agent</button>
+          <div class="qa-answer" id="answerBox">Select a component on the left or above, then ask a grounded question.</div>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+    mermaid.initialize({ startOnLoad: false, theme: "dark" });
+    window.__mermaid = mermaid;
+  </script>
   <script src="/static/app.js"></script>
 </body>
 </html>
