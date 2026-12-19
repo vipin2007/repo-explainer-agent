@@ -4,8 +4,8 @@ Use this guide when explaining **exact execution order** from CLI or HTTP reques
 
 ## 1. 5-Node Pipeline (`packages/explainer/src/explainer/graph.py`)
 
-1. **`node_discover(state)`**
-   - Resolves local paths or clones GitHub repos (`--depth 1`) into a temp directory (cleaned up in `finally`).
+1. **`node_discover(state, ref=None)`**
+   - Resolves local paths or clones GitHub repos (`--depth 1`, optional `--ref`, optional `GITHUB_TOKEN` header) into a temp directory (cleaned up in `finally`).
    - Classifies files into `controllers`, `services`, `repositories`, `entities_dtos`, `configs`, `tests`, and `other`.
 2. **`node_profile(state)`**
    - Reads `pom.xml` artifact IDs (if Maven/Spring Boot).
@@ -16,7 +16,7 @@ Use this guide when explaining **exact execution order** from CLI or HTTP reques
 4. **`node_render(state)`**
    - Writes `OVERVIEW.md`, `ARCHITECTURE.md`, `FLOWS.md`, `CODE_EXPLAINED.md`, and `GLOSSARY.md` under `<out>/<repo_name>/`.
 5. **`node_verify(state)`**
-   - Checks non-empty summary, basic Mermaid header validity, and records verified classes/endpoints in `VerificationReport`.
+   - Checks non-empty summary, basic Mermaid header validity, cross-checks `call_edges` callers/callees against `classes_found`, and records findings in `VerificationReport`.
 
 ## 2. Interactive Drill-Down Flow (`backend/app.py` + `frontend/app.js`)
 

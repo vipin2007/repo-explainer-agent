@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -24,7 +25,7 @@ GITHUB_URL_RE = re.compile(r"^https?://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/
 GITHUB_SLUG_RE = re.compile(r"^(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)$")
 
 
-def _resolve_repo_root(source: str) -> tuple[Path, str, bool]:
+def _resolve_repo_root(source: str, ref: str | None = None) -> tuple[Path, str, bool]:
     local = Path(source).expanduser()
     if local.exists() and local.is_dir():
         resolved = local.resolve()
@@ -37,8 +38,18 @@ def _resolve_repo_root(source: str) -> tuple[Path, str, bool]:
     owner, repo = match.group("owner"), match.group("repo")
     tmp_parent = Path(tempfile.mkdtemp(prefix="explainer_5node_"))
     target = tmp_parent / repo
-    cmd = ["git", "clone", "--depth", "1", f"https://github.com/{owner}/{repo}.git", str(target)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    token = (os.getenv("GITHUB_TOKEN") or "").strip()
+    cmd = ["git", "clone", "--depth", "1"]
+    if ref:
+        cmd.extend(["--branch", ref])
+    if token:
+        # Inject auth per-command via extraHeader so credentials never leak into URLs or .git/config.
+        cmd.extend(["-c", f"http.extraHeader=AUTHORIZATION: bearer {token}"])
+    cmd.extend([f"https://github.com/{owner}/{repo}.git", str(target)])
+
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
     if proc.returncode != 0:
         shutil.rmtree(tmp_parent, ignore_errors=True)
         raise RuntimeError(f"Failed to clone {owner}/{repo}: {proc.stderr.strip()}")
@@ -75,8 +86,8 @@ def _classify_layer(rel_path: str) -> str:
     return "other"
 
 
-def node_discover(state: ExplainerState) -> ExplainerState:
-    root, sha, is_temp = _resolve_repo_root(state.repo_source)
+def node_discover(state: ExplainerState, ref: str | None = None) -> ExplainerState:
+    root, sha, is_temp = _resolve_repo_root(state.repo_source, ref=ref)
     try:
         state.repo_root = str(root)
         state.repo_name = root.name
@@ -264,6 +275,24 @@ def node_verify(state: ExplainerState) -> ExplainerState:
             target="OVERVIEW.md",
         ))
 
+    class_set = set(state.classes_found)
+    edge_warnings: list[str] = []
+    for edge in state.call_edges:
+        caller = edge.get("from", "")
+        callee = edge.get("to", "")
+        if caller and caller not in class_set:
+            edge_warnings.append(f"caller {caller} not in discovered classes ({edge.get('file', '')})")
+        if callee and callee not in class_set:
+            edge_warnings.append(f"callee {callee} not in discovered classes ({edge.get('file', '')})")
+
+    for warn in edge_warnings[:20]:
+        issues.append(VerificationIssue(
+            severity="warning",
+            check="call_edge_grounding",
+            message=warn,
+            target="CODE_EXPLAINED.md",
+        ))
+
     has_errors = any(i.severity == "error" for i in issues)
     state.verification = VerificationReport(
         passed=not has_errors,
@@ -278,12 +307,13 @@ def node_verify(state: ExplainerState) -> ExplainerState:
 def run_pipeline(
     repo_source: str,
     *,
+    ref: str | None = None,
     out_dir: str = "docs",
     skip_llm: bool = False,
     factory: GeminiClientFactory | None = None,
 ) -> ExplainerState:
     state = ExplainerState(repo_source=repo_source, out_dir=out_dir, skip_llm=skip_llm)
-    state = node_discover(state)
+    state = node_discover(state, ref=ref)
     state = node_profile(state)
     state = node_summarize(state, factory=factory)
     state = node_render(state)
