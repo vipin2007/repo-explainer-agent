@@ -1,19 +1,25 @@
-[build-system]
-requires = ["setuptools>=68.0"]
-build-backend = "setuptools.build_meta"
+[tool.uv.workspace]
+members = ["packages/core", "packages/explainer"]
 
 [project]
-name = "repo-explainer-agent"
-version = "0.1.0"
-description = "Hierarchical Repo Explainer Agent with clickable flowchart drill-down and Gemini summarization"
-requires-python = ">=3.11"
+name = "repo-explainer-workspace"
+version = "0.2.0"
+description = "Gemini-backed 5-node Repo Explainer Agent (uv monorepo + interactive FastAPI drill-down)"
+requires-python = ">=3.13"
 dependencies = [
+    "repo-explainer-core",
+    "repo-explainer-agent-pipeline",
     "fastapi>=0.115.0",
-    "google-genai>=1.0.0",
-    "httpx>=0.27.0",
-    "pydantic>=2.7.0",
     "uvicorn>=0.30.0",
 ]
 
-[tool.setuptools.packages.find]
-include = ["backend*"]
+[tool.uv.sources]
+repo-explainer-core = { workspace = true }
+repo-explainer-agent-pipeline = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["backend"]

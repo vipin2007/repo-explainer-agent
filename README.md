@@ -1,31 +1,29 @@
 # Repo Explainer Agent
 
-Hierarchical codebase explainer that loads **local folders** or **GitHub repositories**, generates a general Mermaid flowchart + step-by-step walkthrough using Gemini (`gemini-3.5-flash-lite`), and supports **recursive click-to-drill-down** and scoped Q&A per component.
+Gemini-backed **5-node Repo Explainer Agent** (`uv` monorepo) paired with an **interactive drill-down FastAPI UI** for local folders and GitHub repositories.
 
-## Setup (PowerShell)
+## What's Inside
+
+- **`packages/core/`** — Config (`GEMINI_API_KEY`, `GEMINI_MODEL=gemini-3.5-flash-lite`), `GeminiClientFactory`, cache digesting, and `TokenTracker`.
+- **`packages/explainer/`** — 5-node pipeline (**Discover → Profile → Summarize → Render → Verify**) and `repo-explainer` CLI.
+- **`backend/` & `frontend/`** — Interactive web UI with clickable components, breadcrumbs, Mermaid diagrams, and file-scoped Q&A.
+- **`docs/ARCHITECTURE.md` & `docs/CODE_FLOW.md`** — Human-friendly architecture and execution walkthroughs for team reviews.
+
+## Quick Start (PowerShell + `uv`)
 
 ```powershell
 git clone https://github.com/vipin2007/repo-explainer-agent.git
 cd repo-explainer-agent
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -e .
 
 $env:GEMINI_API_KEY = "YOUR_AI_STUDIO_API_KEY"
 $env:GEMINI_MODEL = "gemini-3.5-flash-lite"
-```
 
-## Run Interactive Web UI (Clickable Flowchart + Breadcrumbs)
+# 1. Run the 5-node pipeline and generate Markdown docs
+uv run repo-explainer --repo vipin2007/springboot-demo-mcp --out docs
 
-```powershell
-uvicorn backend.app:app --reload --port 8080
-```
+# 2. Or run deterministic-only profiling (no LLM calls)
+uv run repo-explainer --repo C:\path\to\spring-repo --out docs --skip-llm
 
-Open `http://127.0.0.1:8080`, enter a local folder path or `owner/repo` (for example `vipin2007/springboot-demo-mcp`), and click any component to drill deeper.
-
-## Run CLI Walkthrough
-
-```powershell
-python .\cli.py vipin2007/springboot-demo-mcp
-python .\cli.py C:\Users\Vipin\springboot-demo-api --depth 1
+# 3. Or start the interactive drill-down UI
+uv run uvicorn backend.app:app --reload --port 8080
 ```
