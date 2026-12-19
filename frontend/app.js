@@ -1,10 +1,11 @@
-const CACHE_KEY = "repo_explainer_arch_cache_v3";
+const CACHE_KEY = "repo_explainer_arch_cache_v4";
 
 const state = {
   data: null,
-  components: [],      // Real architectural components from backend
-  activeCompId: null,  // Level 2: selected component id
-  activeFile: null,    // Level 3: selected file path inside component
+  profile: "generic", // "spring-boot" | "react-mfe" | "python-api" | "generic"
+  components: [],
+  activeCompId: null,
+  activeFile: null,
   mermaidCode: "",
   zoom: 1,
   history: [{ compId: null, file: null }],
@@ -63,9 +64,41 @@ function setZoom(val) {
   el("zoomLabel").textContent = `${Math.round(state.zoom * 100)}%`;
 }
 
-function detectLayerOrder(name, kind = "", files = []) {
+function detectAppProfile(repo, data) {
+  const allFiles = (data?.components || []).flatMap((c) => c.files || []).join(" ").toLowerCase();
+  const compNames = (data?.components || []).map((c) => `${c.name} ${c.kind || ""}`).join(" ").toLowerCase();
+  const hay = `${repo} ${allFiles} ${compNames}`.toLowerCase();
+
+  if (/(pom\.xml|build\.gradle|application\.properties|application\.yml|\.java$|spring)/.test(hay)) {
+    return "spring-boot";
+  }
+  if (/(package\.json|tsconfig\.json|\.tsx?|\.jsx?|vite\.config|next\.config|webpack)/.test(hay)) {
+    return "react-mfe";
+  }
+  if (/(pyproject\.toml|requirements\.txt|uvicorn|fastapi|flask|langgraph|langchain)/.test(hay)) {
+    return "python-api";
+  }
+  return "generic";
+}
+
+function profileLabel(profile) {
+  if (profile === "spring-boot") return "Spring Boot";
+  if (profile === "react-mfe") return "Frontend / MFE";
+  if (profile === "python-api") return "Python Service";
+  return "Application";
+}
+
+function detectLayerOrder(name, kind = "", files = [], profile = "generic") {
   const hay = `${name} ${kind} ${files.join(" ")}`.toLowerCase();
-  if (/(ui|frontend|web|client|static|view)/.test(hay)) return 1;
+  if (profile === "spring-boot") {
+    if (/(application\.java|config|security|properties|yml|pom\.xml|gradle)/.test(hay)) return 0;
+    if (/(controller|rest|endpoint|web|resource)/.test(hay)) return 1;
+    if (/(service|facade|usecase|business|manager)/.test(hay)) return 2;
+    if (/(dto|model|entity|domain|record|schema)/.test(hay)) return 3;
+    if (/(repository|repo|dao|jpa|jdbc|db)/.test(hay)) return 4;
+    if (/(test|spec)/.test(hay)) return 5;
+  }
+  if (/(ui|frontend|web|client|static|view|component|page)/.test(hay)) return 1;
   if (/(controller|rest|endpoint|route|api|handler)/.test(hay)) return 2;
   if (/(service|agent|graph|orchestrat|workflow|usecase|business)/.test(hay)) return 3;
   if (/(model|domain|entity|dto|schema|record)/.test(hay)) return 4;
@@ -75,30 +108,41 @@ function detectLayerOrder(name, kind = "", files = []) {
   return 3;
 }
 
-function inferRoleSummary(comp) {
+function inferRoleSummary(comp, profile) {
   const hay = `${comp.name} ${comp.kind || ""} ${comp.files.join(" ")}`.toLowerCase();
+  if (profile === "spring-boot") {
+    if (/(controller|rest|endpoint|web)/.test(hay)) {
+      return "Spring MVC / WebFlux controller layer — maps HTTP requests, binds DTOs, delegates to @Service beans, and returns responses.";
+    }
+    if (/(service|business|usecase)/.test(hay)) {
+      return "Spring @Service layer — encapsulates transactions, orchestration, and domain rules before calling repositories.";
+    }
+    if (/(repository|repo|dao|jpa)/.test(hay)) {
+      return "Spring Data / persistence layer — manages entity queries, JDBC/JPA connections, and database reads/writes.";
+    }
+    if (/(model|entity|dto|record)/.test(hay)) {
+      return "Domain & DTO layer — holds JPA entities, Java records/DTOs, and serialization contracts.";
+    }
+    if (/(config|boot|application|security)/.test(hay)) {
+      return "Spring Boot bootstrap & config — @SpringBootApplication entry, bean wiring, security filters, and build descriptors.";
+    }
+  }
   if (/(controller|rest|endpoint|route|api)/.test(hay)) {
-    return "HTTP / API boundary layer — receives incoming requests, validates parameters, and delegates to services.";
+    return "API / routing boundary — validates inputs, dispatches requests, and formats responses.";
   }
   if (/(service|business|orchestrat|agent|graph)/.test(hay)) {
-    return "Business & orchestration layer — coordinates core domain logic, transforms data, and invokes downstream components.";
+    return "Core orchestration layer — coordinates workflows, state transitions, and domain logic.";
   }
   if (/(repository|dao|db|store|persistence)/.test(hay)) {
-    return "Persistence / data-access layer — executes queries and reads/writes domain entities.";
-  }
-  if (/(model|entity|dto|domain|record)/.test(hay)) {
-    return "Domain model & contract layer — defines request/response payloads, entities, and data structures.";
+    return "Data / persistence layer — handles storage reads, writes, and external clients.";
   }
   if (/(test|spec)/.test(hay)) {
-    return "Verification & test layer — validates behavior, contracts, and edge cases.";
+    return "Verification layer — automated tests and contract checks.";
   }
-  if (/(config|boot|application|cli|main|entry)/.test(hay)) {
-    return "Application bootstrap & configuration layer — wires beans, runtime settings, and entrypoints.";
-  }
-  return comp.summary || `${comp.name} architectural component containing ${comp.files.length} file(s).`;
+  return comp.summary || `${comp.name} component (${comp.files.length} file(s)).`;
 }
 
-function buildComponents(data) {
+function buildComponents(data, profile) {
   const raw = (data?.components || []).filter((c) => c && ((c.files || []).length > 0 || c.name));
   const repo = data?.repo || "repository";
 
@@ -109,7 +153,7 @@ function buildComponents(data) {
       kind: c.kind || "",
       summary: c.summary || "",
       files: (c.files || []).filter(Boolean),
-      order: detectLayerOrder(c.name || "", c.kind || "", c.files || []),
+      order: detectLayerOrder(c.name || "", c.kind || "", c.files || [], profile),
     }))
     .filter((c) => c.files.length > 0)
     .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
@@ -134,23 +178,29 @@ function buildComponents(data) {
       index: i,
       prevId: prev ? `C${i - 1}` : null,
       nextId: next ? `C${i + 1}` : null,
-      roleSummary: inferRoleSummary(c),
+      roleSummary: inferRoleSummary(c, profile),
     };
   });
 }
 
-function buildHighLevelMermaid(repo, comps) {
+function buildHighLevelMermaid(repo, comps, profile) {
   const lines = ["flowchart LR"];
-  const isSpring = comps.some((c) => /(controller|service|repository|spring|boot)/i.test(`${c.name} ${c.files.join(" ")}`));
-  const startLabel = isSpring ? "HTTP / Client" : `Entry: ${sanitize(repo.split("/").pop() || repo, 22)}`;
-  lines.push(`  REPO["${startLabel}"]`);
+  const startLabel =
+    profile === "spring-boot"
+      ? "Client / DispatcherServlet"
+      : profile === "react-mfe"
+        ? "Browser / Host Shell"
+        : profile === "python-api"
+          ? "CLI / ASGI Entrypoint"
+          : `Entry: ${sanitize(repo.split("/").pop() || repo, 22)}`;
 
+  lines.push(`  REPO["${startLabel}"]`);
   comps.forEach((c, i) => {
     lines.push(`  C${i}["${sanitize(c.name, 26)}<br/>${c.files.length} file(s)"]`);
   });
 
   if (comps.length) {
-    lines.push(`  REPO --> C0`);
+    lines.push("  REPO --> C0");
     for (let i = 0; i < comps.length - 1; i++) {
       lines.push(`  C${i} --> C${i + 1}`);
     }
@@ -158,7 +208,7 @@ function buildHighLevelMermaid(repo, comps) {
   return lines.join("\n");
 }
 
-function buildComponentMermaid(repo, comp, comps) {
+function buildComponentMermaid(comp, comps) {
   const prev = comp.prevId ? comps.find((c) => c.id === comp.prevId) : null;
   const next = comp.nextId ? comps.find((c) => c.id === comp.nextId) : null;
   const clickMap = { REPO: { compId: null, file: null } };
@@ -211,9 +261,9 @@ function buildFileMermaid(comp, filePath, comps) {
   return { def: lines.join("\n"), clickMap };
 }
 
-function buildCodeGraph(repo, comps, data, existingGraph = null) {
+function buildCodeGraph(repo, comps, data, profile, existingGraph = null) {
   const nodes = {
-    repo: { id: "repo", type: "repository", label: repo, verified: data?.verification_status || "passed" },
+    repo: { id: "repo", type: "repository", label: repo, profile, verified: data?.verification_status || "passed" },
   };
   const edges = [];
 
@@ -252,7 +302,8 @@ function refreshCachedDropdown(selectedKey = "") {
   sel.innerHTML = [
     `<option value="">Cached repos (${entries.length})</option>`,
     ...entries.map((e) => {
-      const label = `${e.repo}${e.ref ? `@${e.ref}` : ""}${e.layer ? ` [${e.layer}]` : ""}`;
+      const tag = profileLabel(e.profile || "generic");
+      const label = `${e.repo} · ${tag}${e.ref ? `@${e.ref}` : ""}`;
       return `<option value="${e.key}" ${e.key === selectedKey ? "selected" : ""}>${label}</option>`;
     }),
   ].join("");
@@ -325,12 +376,13 @@ function renderInspector(activeDef) {
   const key = makeCacheKey(repo, ref, el("layerSelect").value);
   const notes = state.cache[key]?.graph?.notes || {};
   const comp = state.components.find((c) => c.id === state.activeCompId);
+  const appType = profileLabel(state.profile);
 
   el("codeSnippet").textContent = activeDef || state.mermaidCode || "";
 
   if (!comp) {
-    el("inspectorTitle").textContent = "High-Level Architecture";
-    el("inspectorScope").textContent = `${state.components.length} component(s)`;
+    el("inspectorTitle").textContent = `${appType} Architecture`;
+    el("inspectorScope").textContent = appType;
     el("prevNodeBtn").disabled = true;
     el("nextNodeBtn").disabled = true;
     el("summaryText").textContent = notes.overview || state.data?.overview || "Repository architecture overview.";
@@ -338,8 +390,7 @@ function renderInspector(activeDef) {
       .map((c) => `<li><strong>${c.name}</strong> (${c.files.length} file(s))</li>`)
       .join("");
     el("logicText").textContent =
-      `Architecture Flow: ${state.components.map((c) => c.name).join(" -> ")}\n\n` +
-      `Click any component box in the diagram to inspect its files, responsibilities, and connected upstream/downstream flow.`;
+      `Detected app type: ${appType}\nFlow: ${state.components.map((c) => c.name).join(" -> ")}\n\nClick any component box to inspect its files and connected flow.`;
     const allFiles = state.components.flatMap((c) => c.files).slice(0, 20);
     el("filesList").innerHTML = allFiles.length
       ? allFiles.map((f) => {
@@ -347,16 +398,16 @@ function renderInspector(activeDef) {
           return href ? `<li><a href="${href}" target="_blank" rel="noreferrer">${f}</a></li>` : `<li>${f}</li>`;
         }).join("")
       : "<li>No files indexed.</li>";
-    el("aiOutput").textContent = notes.overview || "Click \"Explain with AI\" for a full architectural breakdown.";
+    el("aiOutput").textContent = notes.overview || `Click "Explain with AI" for a ${appType} architecture breakdown.`;
     return;
   }
 
-  const prevName = comp.prevId ? state.components[comp.index - 1]?.name : "Client / Entry";
+  const prevName = comp.prevId ? state.components[comp.index - 1]?.name : profileLabel(state.profile) + " Entry";
   const nextName = comp.nextId ? state.components[comp.index + 1]?.name : "Exit";
 
   if (state.activeFile) {
     el("inspectorTitle").textContent = state.activeFile.split("/").pop() || state.activeFile;
-    el("inspectorScope").textContent = `${comp.name} · file`;
+    el("inspectorScope").textContent = `${appType} · ${comp.name}`;
     el("prevNodeBtn").disabled = !comp.prevId;
     el("nextNodeBtn").disabled = !comp.nextId;
     el("summaryText").textContent = `File: ${state.activeFile}\nComponent: ${comp.name}\n${comp.roleSummary}`;
@@ -376,7 +427,7 @@ function renderInspector(activeDef) {
   }
 
   el("inspectorTitle").textContent = comp.name;
-  el("inspectorScope").textContent = `component ${comp.index + 1}/${state.components.length}`;
+  el("inspectorScope").textContent = `${appType} · ${comp.index + 1}/${state.components.length}`;
   el("prevNodeBtn").disabled = !comp.prevId;
   el("nextNodeBtn").disabled = !comp.nextId;
   el("summaryText").textContent = comp.roleSummary;
@@ -400,25 +451,26 @@ function renderInspector(activeDef) {
 async function renderCanvasForActiveState() {
   const repo = state.data?.repo || el("repoInput").value.trim();
   const comp = state.components.find((c) => c.id === state.activeCompId);
+  const tag = profileLabel(state.profile);
   setZoom(1);
 
   if (!comp) {
-    el("diagramTitle").textContent = `${repo} — High-Level Architecture`;
+    el("diagramTitle").textContent = `${repo} [${tag}] — High-Level Architecture`;
     await renderMermaid("mainMermaid", state.mermaidCode);
     renderInspector(state.mermaidCode);
     return;
   }
 
   if (state.activeFile) {
-    el("diagramTitle").textContent = `${repo} / ${comp.name} / ${state.activeFile.split("/").pop()}`;
+    el("diagramTitle").textContent = `${repo} [${tag}] / ${comp.name} / ${state.activeFile.split("/").pop()}`;
     const { def, clickMap } = buildFileMermaid(comp, state.activeFile, state.components);
     await renderMermaid("mainMermaid", def, clickMap);
     renderInspector(def);
     return;
   }
 
-  el("diagramTitle").textContent = `${repo} / ${comp.name} (Component Architecture)`;
-  const { def, clickMap } = buildComponentMermaid(repo, comp, state.components);
+  el("diagramTitle").textContent = `${repo} [${tag}] / ${comp.name}`;
+  const { def, clickMap } = buildComponentMermaid(comp, state.components);
   await renderMermaid("mainMermaid", def, clickMap);
   renderInspector(def);
 }
@@ -441,14 +493,16 @@ async function navigate(compId, file = null, push = true) {
 async function applyExplainedData(data, key, fromCache = false) {
   const repo = data?.repo || el("repoInput").value.trim();
   state.data = data;
-  state.components = buildComponents(data);
-  state.mermaidCode = buildHighLevelMermaid(repo, state.components);
+  state.profile = detectAppProfile(repo, data);
+  state.components = buildComponents(data, state.profile);
+  state.mermaidCode = buildHighLevelMermaid(repo, state.components, state.profile);
 
   const existing = state.cache[key]?.graph || null;
-  const graph = buildCodeGraph(repo, state.components, data, existing);
+  const graph = buildCodeGraph(repo, state.components, data, state.profile, existing);
   state.cache[key] = {
     key,
     repo,
+    profile: state.profile,
     ref: el("refInput").value.trim(),
     layer: el("layerSelect").value || "",
     savedAt: new Date().toISOString(),
@@ -459,8 +513,8 @@ async function applyExplainedData(data, key, fromCache = false) {
   refreshCachedDropdown(key);
 
   await renderCanvasForActiveState();
-  el("statusText").textContent = `${fromCache ? "cache hit" : data.source || "ok"} · verify=${data.verification_status || "passed"}`;
-  el("metaText").textContent = `${state.components.length} architectural component(s) · graph=${Object.keys(graph.nodes).length}n/${graph.edges.length}e`;
+  el("statusText").textContent = `${fromCache ? "cache hit" : data.source || "ok"} · ${profileLabel(state.profile)}`;
+  el("metaText").textContent = `${state.components.length} component(s) · graph=${Object.keys(graph.nodes).length}n/${graph.edges.length}e`;
 }
 
 async function generate(dryRun = false, forceRefresh = false) {
@@ -493,11 +547,7 @@ async function explainWithAi() {
   const repo = el("repoInput").value.trim();
   const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
   const comp = state.components.find((c) => c.id === state.activeCompId);
-  const scope = state.activeFile
-    ? `file:${state.activeFile}`
-    : comp
-      ? `component:${comp.name}`
-      : "overview";
+  const scope = state.activeFile ? `file:${state.activeFile}` : comp ? `component:${comp.name}` : "overview";
 
   const cached = state.cache[key]?.graph?.notes?.[scope];
   if (cached) {
@@ -514,10 +564,10 @@ async function explainWithAi() {
         repo,
         component: comp?.name || null,
         question: state.activeFile
-          ? `Explain ${state.activeFile} in ${repo}: role, key methods/classes, and connected upstream/downstream components.`
+          ? `Explain ${state.activeFile} in this ${profileLabel(state.profile)} app (${repo}): role, key methods/classes, and connected flow.`
           : comp
-            ? `Explain the ${comp.name} component in ${repo}: responsibilities, classes/methods, and how requests flow through it.`
-            : `Explain the high-level architecture of ${repo} and how its components connect end to end.`,
+            ? `Explain the ${comp.name} component in this ${profileLabel(state.profile)} app (${repo}): responsibilities, classes/methods, and request flow.`
+            : `Explain the high-level ${profileLabel(state.profile)} architecture of ${repo} end to end.`,
       }),
     });
     const data = await res.json();
@@ -610,6 +660,7 @@ el("graphBtn").addEventListener("click", () => {
   if (!entry?.graph) return;
   el("aiOutput").textContent = JSON.stringify({
     repo: entry.repo,
+    profile: entry.profile,
     savedAt: entry.savedAt,
     nodes: Object.keys(entry.graph.nodes).length,
     edges: entry.graph.edges.length,
