@@ -1,12 +1,13 @@
-const CACHE_KEY = "repo_explainer_code_graph_cache_v2";
+const CACHE_KEY = "repo_explainer_arch_cache_v3";
 
 const state = {
   data: null,
-  stages: [],
-  activeNodeId: null, // null = high-level repo flow; stage id = low-level component flow
+  components: [],      // Real architectural components from backend
+  activeCompId: null,  // Level 2: selected component id
+  activeFile: null,    // Level 3: selected file path inside component
   mermaidCode: "",
   zoom: 1,
-  history: [{ nodeId: null }],
+  history: [{ compId: null, file: null }],
   historyIndex: 0,
   cache: {},
 };
@@ -34,16 +35,12 @@ function makeCacheKey(repo, ref, layer) {
   return `${(repo || "").trim()}::${(ref || "default").trim()}::${(layer || "all").trim()}`;
 }
 
-function sanitize(text, max = 34) {
+function sanitize(text, max = 32) {
   return String(text || "")
     .replace(/["\[\]()]/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, max);
-}
-
-function safeId(text) {
-  return String(text || "fn").replace(/[^A-Za-z0-9_]/g, "_").slice(0, 24) || "fn";
 }
 
 function githubUrl(repoSpec, filePath, ref) {
@@ -54,7 +51,7 @@ function githubUrl(repoSpec, filePath, ref) {
 }
 
 function syncNav() {
-  const drilled = state.activeNodeId !== null;
+  const drilled = state.activeCompId !== null || state.activeFile !== null;
   el("backBtn").style.display = drilled ? "inline-block" : "none";
   el("homeBtn").style.display = drilled ? "inline-block" : "none";
   el("backBtn").disabled = state.historyIndex <= 0;
@@ -66,123 +63,167 @@ function setZoom(val) {
   el("zoomLabel").textContent = `${Math.round(state.zoom * 100)}%`;
 }
 
-function inferConnectionsForStage(stageName, files) {
-  const lower = (stageName || "").toLowerCase();
-  const names = (files || []).map((f) => f.split("/").pop() || f);
-  const items = [];
-
-  if (lower.includes("entry") || names.some((n) => /^(cli|main|app|server|index)\./i.test(n))) {
-    items.push({ kind: "Entrypoint", name: "main() / CLI / ASGI app", file: names[0] || "app", connects: "Routing / API" });
-  }
-  if (lower.includes("rout") || lower.includes("api") || names.some((n) => /(router|route|controller|endpoint|api)/i.test(n))) {
-    items.push({ kind: "Route Handler", name: "POST /api/explain, POST /api/ask", file: names[0] || "routes", connects: "Core Logic" });
-  }
-  if (lower.includes("core") || lower.includes("logic") || lower.includes("service") || lower.includes("agent")) {
-    items.push({ kind: "Pipeline / Service", name: "discover -> profile -> summarize -> render -> verify", file: names[0] || "graph", connects: "Data / Storage" });
-  }
-  if (lower.includes("data") || lower.includes("storage") || lower.includes("repo")) {
-    items.push({ kind: "Loader / Store", name: "load_repo() / cache_get() / index_files()", file: names[0] || "loader", connects: "External Git / FS" });
-  }
-  if (lower.includes("test") || lower.includes("config")) {
-    items.push({ kind: "Check / Config", name: "pytest / pyproject.toml / env settings", file: names[0] || "tests", connects: "CI & Verification" });
-  }
-
-  for (const fp of (files || []).slice(0, 6)) {
-    const base = fp.split("/").pop() || fp;
-    const stem = base.replace(/\.(py|java|ts|tsx|js|jsx|go|rs)$/i, "");
-    if (/test_/i.test(base)) {
-      items.push({ kind: "Test", name: `test_${stem}()`, file: fp, connects: stageName });
-    } else if (/\.py$/i.test(base)) {
-      items.push({ kind: "Function", name: `${stem}_handler()`, file: fp, connects: stageName });
-    } else if (/\.java$/i.test(base)) {
-      items.push({ kind: "Method", name: `${stem}.execute()`, file: fp, connects: stageName });
-    } else if (/\.(ts|tsx|js|jsx)$/i.test(base)) {
-      items.push({ kind: "Export", name: `use${stem.charAt(0).toUpperCase()}${stem.slice(1)}()`, file: fp, connects: stageName });
-    }
-  }
-
-  return items.slice(0, 8);
+function detectLayerOrder(name, kind = "", files = []) {
+  const hay = `${name} ${kind} ${files.join(" ")}`.toLowerCase();
+  if (/(ui|frontend|web|client|static|view)/.test(hay)) return 1;
+  if (/(controller|rest|endpoint|route|api|handler)/.test(hay)) return 2;
+  if (/(service|agent|graph|orchestrat|workflow|usecase|business)/.test(hay)) return 3;
+  if (/(model|domain|entity|dto|schema|record)/.test(hay)) return 4;
+  if (/(repository|repo|dao|db|database|store|persistence|sql)/.test(hay)) return 5;
+  if (/(config|security|filter|boot|application|main|cli|entry)/.test(hay)) return 0;
+  if (/(test|spec|verify)/.test(hay)) return 6;
+  return 3;
 }
 
-function buildStages(data) {
-  const comps = data?.components || [];
+function inferRoleSummary(comp) {
+  const hay = `${comp.name} ${comp.kind || ""} ${comp.files.join(" ")}`.toLowerCase();
+  if (/(controller|rest|endpoint|route|api)/.test(hay)) {
+    return "HTTP / API boundary layer — receives incoming requests, validates parameters, and delegates to services.";
+  }
+  if (/(service|business|orchestrat|agent|graph)/.test(hay)) {
+    return "Business & orchestration layer — coordinates core domain logic, transforms data, and invokes downstream components.";
+  }
+  if (/(repository|dao|db|store|persistence)/.test(hay)) {
+    return "Persistence / data-access layer — executes queries and reads/writes domain entities.";
+  }
+  if (/(model|entity|dto|domain|record)/.test(hay)) {
+    return "Domain model & contract layer — defines request/response payloads, entities, and data structures.";
+  }
+  if (/(test|spec)/.test(hay)) {
+    return "Verification & test layer — validates behavior, contracts, and edge cases.";
+  }
+  if (/(config|boot|application|cli|main|entry)/.test(hay)) {
+    return "Application bootstrap & configuration layer — wires beans, runtime settings, and entrypoints.";
+  }
+  return comp.summary || `${comp.name} architectural component containing ${comp.files.length} file(s).`;
+}
+
+function buildComponents(data) {
+  const raw = (data?.components || []).filter((c) => c && ((c.files || []).length > 0 || c.name));
   const repo = data?.repo || "repository";
-  const buckets = [
-    { id: "n0", name: "Entrypoint", files: [], roles: [] },
-    { id: "n1", name: "Routing / API", files: [], roles: [] },
-    { id: "n2", name: "Core Logic", files: [], roles: [] },
-    { id: "n3", name: "Data / Storage", files: [], roles: [] },
-    { id: "n4", name: "Tests / Config", files: [], roles: [] },
-  ];
 
-  for (const c of comps) {
-    const k = `${c.name} ${c.kind || ""}`.toLowerCase();
-    let idx = 2;
-    if (/(api|route|ui|web|cli|app|entry)/.test(k)) idx = 0;
-    else if (/(controller|handler|graph|agent|middleware)/.test(k)) idx = 1;
-    else if (/(service|domain|core|engine|logic)/.test(k)) idx = 2;
-    else if (/(repo|repository|db|store|loader|client|sql|entity|dto)/.test(k)) idx = 3;
-    else if (/(test|spec|build|config|yml|yaml)/.test(k)) idx = 4;
-    buckets[idx].files.push(...(c.files || []));
-    buckets[idx].roles.push(c.name);
-  }
+  const ordered = raw
+    .map((c, idx) => ({
+      id: `C${idx}`,
+      name: c.name || `Component ${idx + 1}`,
+      kind: c.kind || "",
+      summary: c.summary || "",
+      files: (c.files || []).filter(Boolean),
+      order: detectLayerOrder(c.name || "", c.kind || "", c.files || []),
+    }))
+    .filter((c) => c.files.length > 0)
+    .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
 
-  const allFiles = comps.flatMap((c) => c.files || []);
-  if (allFiles.length && buckets.every((b) => b.files.length === 0)) {
-    const step = Math.max(1, Math.ceil(allFiles.length / 5));
-    buckets.forEach((b, i) => { b.files = allFiles.slice(i * step, (i + 1) * step); });
-  }
-
-  return buckets.map((b, i) => {
-    const prev = i > 0 ? buckets[i - 1] : null;
-    const next = i < buckets.length - 1 ? buckets[i + 1] : null;
-    const connections = inferConnectionsForStage(b.name, b.files);
-
-    // Low-level Mermaid diagram: Left-to-right & top-down connected flow
-    const lines = ["flowchart LR"];
-    const entryNode = prev ? `UP["${sanitize(prev.name)}"]` : `REPO["Entry: ${sanitize(repo, 22)}"]`;
-    lines.push(`  ${entryNode} --> CUR["${sanitize(b.name)}"]`);
-
-    const topConns = connections.slice(0, 4);
-    topConns.forEach((conn, j) => {
-      const nid = `M_${safeId(conn.name)}_${j}`;
-      lines.push(`  CUR --> ${nid}["${conn.kind}: ${sanitize(conn.name, 26)}"]`);
-      if (next && j === topConns.length - 1) {
-        lines.push(`  ${nid} --> DN["${sanitize(next.name)}"]`);
-      }
+  if (!ordered.length) {
+    ordered.push({
+      id: "C0",
+      name: repo.split("/").pop() || repo,
+      kind: "application",
+      summary: data?.overview || "Repository root component",
+      files: [],
+      order: 2,
     });
-    if (!topConns.length && next) {
-      lines.push(`  CUR --> DN["${sanitize(next.name)}"]`);
-    }
+  }
 
+  return ordered.map((c, i) => {
+    const prev = i > 0 ? ordered[i - 1] : null;
+    const next = i < ordered.length - 1 ? ordered[i + 1] : null;
     return {
-      ...b,
+      ...c,
+      id: `C${i}`,
       index: i,
-      prevId: prev?.id || null,
-      nextId: next?.id || null,
-      connections,
-      mermaid: lines.join("\n"),
-      clickMap: {
-        ...(prev ? { UP: prev.id } : {}),
-        ...(next ? { DN: next.id } : {}),
-      },
+      prevId: prev ? `C${i - 1}` : null,
+      nextId: next ? `C${i + 1}` : null,
+      roleSummary: inferRoleSummary(c),
     };
   });
 }
 
-function buildCodeGraph(repo, stages, data, existingGraph = null) {
+function buildHighLevelMermaid(repo, comps) {
+  const lines = ["flowchart LR"];
+  const isSpring = comps.some((c) => /(controller|service|repository|spring|boot)/i.test(`${c.name} ${c.files.join(" ")}`));
+  const startLabel = isSpring ? "HTTP / Client" : `Entry: ${sanitize(repo.split("/").pop() || repo, 22)}`;
+  lines.push(`  REPO["${startLabel}"]`);
+
+  comps.forEach((c, i) => {
+    lines.push(`  C${i}["${sanitize(c.name, 26)}<br/>${c.files.length} file(s)"]`);
+  });
+
+  if (comps.length) {
+    lines.push(`  REPO --> C0`);
+    for (let i = 0; i < comps.length - 1; i++) {
+      lines.push(`  C${i} --> C${i + 1}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+function buildComponentMermaid(repo, comp, comps) {
+  const prev = comp.prevId ? comps.find((c) => c.id === comp.prevId) : null;
+  const next = comp.nextId ? comps.find((c) => c.id === comp.nextId) : null;
+  const clickMap = { REPO: { compId: null, file: null } };
+
+  const lines = ["flowchart LR"];
+  if (prev) {
+    lines.push(`  UP["<- ${sanitize(prev.name, 22)}"] --> CUR["${sanitize(comp.name, 26)}"]`);
+    clickMap.UP = { compId: prev.id, file: null };
+  } else {
+    lines.push(`  REPO["High-Level Map"] --> CUR["${sanitize(comp.name, 26)}"]`);
+  }
+
+  comp.files.slice(0, 8).forEach((fp, j) => {
+    const shortName = sanitize(fp.split("/").pop() || fp, 26);
+    const fid = `F${j}`;
+    lines.push(`  CUR --> ${fid}["${shortName}"]`);
+    clickMap[fid] = { compId: comp.id, file: fp };
+  });
+
+  if (next) {
+    lines.push(`  CUR --> DN["${sanitize(next.name, 22)} ->"]`);
+    clickMap.DN = { compId: next.id, file: null };
+  }
+
+  return { def: lines.join("\n"), clickMap };
+}
+
+function buildFileMermaid(comp, filePath, comps) {
+  const prev = comp.prevId ? comps.find((c) => c.id === comp.prevId) : null;
+  const next = comp.nextId ? comps.find((c) => c.id === comp.nextId) : null;
+  const shortFile = sanitize(filePath.split("/").pop() || filePath, 28);
+  const clickMap = {
+    PARENT: { compId: comp.id, file: null },
+    REPO: { compId: null, file: null },
+  };
+
+  const lines = [
+    "flowchart LR",
+    `  REPO["High-Level Map"] --> PARENT["${sanitize(comp.name, 24)}"]`,
+    `  PARENT --> FILE["${shortFile}"]`,
+  ];
+  if (prev) {
+    lines.push(`  UP["<- ${sanitize(prev.name, 20)}"] -.-> FILE`);
+    clickMap.UP = { compId: prev.id, file: null };
+  }
+  if (next) {
+    lines.push(`  FILE --> DN["${sanitize(next.name, 20)} ->"]`);
+    clickMap.DN = { compId: next.id, file: null };
+  }
+  return { def: lines.join("\n"), clickMap };
+}
+
+function buildCodeGraph(repo, comps, data, existingGraph = null) {
   const nodes = {
     repo: { id: "repo", type: "repository", label: repo, verified: data?.verification_status || "passed" },
   };
   const edges = [];
 
-  stages.forEach((st, i) => {
-    nodes[st.id] = { id: st.id, type: "layer", label: st.name, fileCount: st.files.length };
-    edges.push({ from: i === 0 ? "repo" : stages[i - 1].id, to: st.id, relation: i === 0 ? "entry" : "flows_to" });
-    st.connections.forEach((conn) => {
-      const cid = `fn:${st.id}:${conn.name}`;
-      nodes[cid] = { id: cid, type: conn.kind.toLowerCase(), label: conn.name, file: conn.file };
-      edges.push({ from: st.id, to: cid, relation: "exposes" });
+  comps.forEach((c, i) => {
+    nodes[c.id] = { id: c.id, type: "component", label: c.name, fileCount: c.files.length };
+    edges.push({ from: i === 0 ? "repo" : comps[i - 1].id, to: c.id, relation: "flows_to" });
+    c.files.slice(0, 25).forEach((fp) => {
+      const fid = `file:${fp}`;
+      nodes[fid] = { id: fid, type: "file", path: fp };
+      edges.push({ from: c.id, to: fid, relation: "contains" });
     });
   });
 
@@ -217,18 +258,18 @@ function refreshCachedDropdown(selectedKey = "") {
   ].join("");
 }
 
-function resolveStageFromSvgNode(nodeEl, clickMap = {}) {
+function resolveClickTarget(nodeEl, clickMap = {}) {
   const rawId = nodeEl?.id || "";
   const match = rawId.match(/flowchart-(?:[A-Za-z0-9_]+-)?([A-Za-z0-9_]+)-\d+/);
   const token = match ? match[1] : rawId;
 
-  if (token === "REPO") return null;
-  if (/^N(\d+)$/.test(token)) {
-    const stage = state.stages[Number(RegExp.$1)];
-    return stage ? stage.id : undefined;
-  }
   if (Object.prototype.hasOwnProperty.call(clickMap, token)) {
     return clickMap[token];
+  }
+  if (token === "REPO") return { compId: null, file: null };
+  if (/^C(\d+)$/.test(token)) {
+    const comp = state.components[Number(RegExp.$1)];
+    return comp ? { compId: comp.id, file: null } : undefined;
   }
   return undefined;
 }
@@ -237,7 +278,6 @@ function bindSvgNodeClicks(containerId, clickMap = {}) {
   const svg = el(containerId)?.querySelector("svg");
   if (!svg) return;
 
-  // Normalize SVG dimensions so diagrams never render tiny on large screens
   const viewBox = svg.getAttribute("viewBox");
   if (viewBox) {
     const parts = viewBox.split(/[\s,]+/).map(Number);
@@ -253,13 +293,12 @@ function bindSvgNodeClicks(containerId, clickMap = {}) {
   }
 
   svg.querySelectorAll("g.node, .node").forEach((nodeEl) => {
-    const targetId = resolveStageFromSvgNode(nodeEl, clickMap);
-    if (targetId === undefined) return;
+    const target = resolveClickTarget(nodeEl, clickMap);
+    if (!target) return;
     nodeEl.style.cursor = "pointer";
     nodeEl.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      if (targetId === null) goFullDiagram(true);
-      else openNode(targetId, true);
+      navigate(target.compId, target.file, true);
     });
   });
 }
@@ -280,123 +319,133 @@ async function renderMermaid(id, def, clickMap = {}) {
   }
 }
 
-function renderInspector() {
+function renderInspector(activeDef) {
   const repo = el("repoInput").value.trim();
   const ref = el("refInput").value.trim();
   const key = makeCacheKey(repo, ref, el("layerSelect").value);
   const notes = state.cache[key]?.graph?.notes || {};
-  const st = state.stages.find((s) => s.id === state.activeNodeId);
+  const comp = state.components.find((c) => c.id === state.activeCompId);
 
-  if (!st) {
+  el("codeSnippet").textContent = activeDef || state.mermaidCode || "";
+
+  if (!comp) {
     el("inspectorTitle").textContent = "High-Level Architecture";
-    el("inspectorScope").textContent = "high-level";
+    el("inspectorScope").textContent = `${state.components.length} component(s)`;
     el("prevNodeBtn").disabled = true;
     el("nextNodeBtn").disabled = true;
     el("summaryText").textContent = notes.overview || state.data?.overview || "Repository architecture overview.";
-    el("connectionsList").innerHTML = state.stages
-      .map((s) => `<li><strong>${s.name}</strong> (${s.files.length} files) -> ${s.connections[0]?.name || "module flow"}</li>`)
-      .join("") || "<li>No stages mapped yet.</li>";
+    el("connectionsList").innerHTML = state.components
+      .map((c) => `<li><strong>${c.name}</strong> (${c.files.length} file(s))</li>`)
+      .join("");
     el("logicText").textContent =
-      `Pipeline: ${state.stages.map((s) => s.name).join(" -> ") || "pending"}.\n` +
-      `Click any component box in the diagram to inspect low-level entrypoints, methods, and connected flow.`;
-
-    const allFiles = (state.data?.components || []).flatMap((c) => c.files || []).slice(0, 20);
+      `Architecture Flow: ${state.components.map((c) => c.name).join(" -> ")}\n\n` +
+      `Click any component box in the diagram to inspect its files, responsibilities, and connected upstream/downstream flow.`;
+    const allFiles = state.components.flatMap((c) => c.files).slice(0, 20);
     el("filesList").innerHTML = allFiles.length
       ? allFiles.map((f) => {
           const href = githubUrl(repo, f, ref);
           return href ? `<li><a href="${href}" target="_blank" rel="noreferrer">${f}</a></li>` : `<li>${f}</li>`;
         }).join("")
       : "<li>No files indexed.</li>";
-    el("codeSnippet").textContent = state.mermaidCode || "";
-    el("aiOutput").textContent = notes.overview || "Click \"Explain with AI\" to explain the full repository.";
+    el("aiOutput").textContent = notes.overview || "Click \"Explain with AI\" for a full architectural breakdown.";
     return;
   }
 
-  const prevName = st.prevId ? state.stages[st.index - 1]?.name : "Repository Entry";
-  const nextName = st.nextId ? state.stages[st.index + 1]?.name : "Exit";
-  el("inspectorTitle").textContent = st.name;
-  el("inspectorScope").textContent = `low-level ${st.index + 1}/${state.stages.length}`;
-  el("prevNodeBtn").disabled = !st.prevId;
-  el("nextNodeBtn").disabled = !st.nextId;
+  const prevName = comp.prevId ? state.components[comp.index - 1]?.name : "Client / Entry";
+  const nextName = comp.nextId ? state.components[comp.index + 1]?.name : "Exit";
 
-  el("summaryText").textContent =
-    `${st.name} handles ${st.files.length} file(s)` +
-    (st.roles.length ? ` across [${st.roles.join(", ")}].` : ".");
+  if (state.activeFile) {
+    el("inspectorTitle").textContent = state.activeFile.split("/").pop() || state.activeFile;
+    el("inspectorScope").textContent = `${comp.name} · file`;
+    el("prevNodeBtn").disabled = !comp.prevId;
+    el("nextNodeBtn").disabled = !comp.nextId;
+    el("summaryText").textContent = `File: ${state.activeFile}\nComponent: ${comp.name}\n${comp.roleSummary}`;
+    el("connectionsList").innerHTML = [
+      `<li><strong>Upstream:</strong> ${prevName}</li>`,
+      `<li><strong>Parent component:</strong> ${comp.name}</li>`,
+      `<li><strong>Downstream:</strong> ${nextName}</li>`,
+    ].join("");
+    el("logicText").textContent = "Click 'High-Level Map' or '<- Back' to return, or click 'Explain with AI' to analyze this file.";
+    const href = githubUrl(repo, state.activeFile, ref);
+    el("filesList").innerHTML = href
+      ? `<li><a href="${href}" target="_blank" rel="noreferrer">${state.activeFile} (Open on GitHub)</a></li>`
+      : `<li>${state.activeFile}</li>`;
+    const scope = `file:${state.activeFile}`;
+    el("aiOutput").textContent = notes[scope] || `Click "Explain with AI" to explain ${state.activeFile}.`;
+    return;
+  }
 
-  el("connectionsList").innerHTML = st.connections.length
-    ? st.connections.map((c) => `<li><strong>${c.kind}:</strong> <code>${c.name}</code> (${c.file}) -> ${c.connects}</li>`).join("")
-    : "<li>No explicit methods inferred for this layer.</li>";
-
+  el("inspectorTitle").textContent = comp.name;
+  el("inspectorScope").textContent = `component ${comp.index + 1}/${state.components.length}`;
+  el("prevNodeBtn").disabled = !comp.prevId;
+  el("nextNodeBtn").disabled = !comp.nextId;
+  el("summaryText").textContent = comp.roleSummary;
+  el("connectionsList").innerHTML = [
+    `<li><strong>Upstream caller:</strong> ${prevName}</li>`,
+    `<li><strong>Active component:</strong> ${comp.name} (${comp.files.length} file(s))</li>`,
+    `<li><strong>Downstream target:</strong> ${nextName}</li>`,
+  ].join("");
   el("logicText").textContent =
-    `Upstream caller: ${prevName}\n` +
-    `Active stage:    ${st.name}\n` +
-    `Downstream sink: ${nextName}`;
-
-  el("filesList").innerHTML = st.files.length
-    ? st.files.slice(0, 25).map((f) => {
+    "Click any file box inside the diagram to drill one level deeper, or use Prev / Next to move across the architecture.";
+  el("filesList").innerHTML = comp.files.length
+    ? comp.files.slice(0, 25).map((f) => {
         const href = githubUrl(repo, f, ref);
         return href ? `<li><a href="${href}" target="_blank" rel="noreferrer">${f}</a></li>` : `<li>${f}</li>`;
       }).join("")
-    : "<li>No files mapped to this stage.</li>";
-
-  el("codeSnippet").textContent = st.mermaid;
-
-  const scope = `layer:${st.name}`;
-  el("aiOutput").textContent =
-    notes[scope] ||
-    `Selected component: ${st.name}. Click "Explain with AI" to generate a low-level explanation of its methods and flow.`;
+    : "<li>No files in this component.</li>";
+  const scope = `component:${comp.name}`;
+  el("aiOutput").textContent = notes[scope] || `Click "Explain with AI" to explain ${comp.name} and its connected flow.`;
 }
 
-async function renderCanvasForActiveNode() {
+async function renderCanvasForActiveState() {
   const repo = state.data?.repo || el("repoInput").value.trim();
-  const st = state.stages.find((s) => s.id === state.activeNodeId);
-
+  const comp = state.components.find((c) => c.id === state.activeCompId);
   setZoom(1);
-  if (!st) {
-    el("diagramTitle").textContent = `${repo} — High-Level Flow`;
+
+  if (!comp) {
+    el("diagramTitle").textContent = `${repo} — High-Level Architecture`;
     await renderMermaid("mainMermaid", state.mermaidCode);
-  } else {
-    el("diagramTitle").textContent = `${repo} — ${st.name} (Low-Level Flow)`;
-    await renderMermaid("mainMermaid", st.mermaid, st.clickMap);
+    renderInspector(state.mermaidCode);
+    return;
   }
-  renderInspector();
+
+  if (state.activeFile) {
+    el("diagramTitle").textContent = `${repo} / ${comp.name} / ${state.activeFile.split("/").pop()}`;
+    const { def, clickMap } = buildFileMermaid(comp, state.activeFile, state.components);
+    await renderMermaid("mainMermaid", def, clickMap);
+    renderInspector(def);
+    return;
+  }
+
+  el("diagramTitle").textContent = `${repo} / ${comp.name} (Component Architecture)`;
+  const { def, clickMap } = buildComponentMermaid(repo, comp, state.components);
+  await renderMermaid("mainMermaid", def, clickMap);
+  renderInspector(def);
 }
 
-async function openNode(nodeId, push = true) {
-  state.activeNodeId = nodeId;
+async function navigate(compId, file = null, push = true) {
+  state.activeCompId = compId;
+  state.activeFile = file;
   if (push) {
     const prev = state.history[state.historyIndex];
-    if (!prev || prev.nodeId !== nodeId) {
+    if (!prev || prev.compId !== compId || prev.file !== file) {
       state.history = state.history.slice(0, state.historyIndex + 1);
-      state.history.push({ nodeId });
+      state.history.push({ compId, file });
       state.historyIndex = state.history.length - 1;
     }
   }
   syncNav();
-  await renderCanvasForActiveNode();
-}
-
-async function goFullDiagram(push = true) {
-  state.activeNodeId = null;
-  if (push) {
-    const prev = state.history[state.historyIndex];
-    if (!prev || prev.nodeId !== null) {
-      state.history = state.history.slice(0, state.historyIndex + 1);
-      state.history.push({ nodeId: null });
-      state.historyIndex = state.history.length - 1;
-    }
-  }
-  syncNav();
-  await renderCanvasForActiveNode();
+  await renderCanvasForActiveState();
 }
 
 async function applyExplainedData(data, key, fromCache = false) {
   const repo = data?.repo || el("repoInput").value.trim();
   state.data = data;
-  state.stages = buildStages(data);
+  state.components = buildComponents(data);
+  state.mermaidCode = buildHighLevelMermaid(repo, state.components);
 
   const existing = state.cache[key]?.graph || null;
-  const graph = buildCodeGraph(repo, state.stages, data, existing);
+  const graph = buildCodeGraph(repo, state.components, data, existing);
   state.cache[key] = {
     key,
     repo,
@@ -409,21 +458,9 @@ async function applyExplainedData(data, key, fromCache = false) {
   saveCache();
   refreshCachedDropdown(key);
 
-  const lines = [
-    "flowchart TD",
-    `  REPO["${sanitize(repo, 36)}"]`,
-    ...state.stages.map((s, i) => `  N${i}["${sanitize(s.name)} (${s.files.length})"]`),
-    `  REPO --> N0`,
-    ...state.stages.slice(0, -1).map((_, i) => `  N${i} --> N${i + 1}`),
-  ];
-  state.mermaidCode = lines.join("\n");
-
-  await renderCanvasForActiveNode();
-
-  const nodeCount = Object.keys(graph.nodes).length;
-  const edgeCount = graph.edges.length;
+  await renderCanvasForActiveState();
   el("statusText").textContent = `${fromCache ? "cache hit" : data.source || "ok"} · verify=${data.verification_status || "passed"}`;
-  el("metaText").textContent = `tokens=${data.estimated_tokens ?? "logged"} · graph=${nodeCount}n/${edgeCount}e`;
+  el("metaText").textContent = `${state.components.length} architectural component(s) · graph=${Object.keys(graph.nodes).length}n/${graph.edges.length}e`;
 }
 
 async function generate(dryRun = false, forceRefresh = false) {
@@ -438,7 +475,7 @@ async function generate(dryRun = false, forceRefresh = false) {
     return;
   }
 
-  el("statusText").textContent = dryRun ? "dry-running..." : "generating...";
+  el("statusText").textContent = dryRun ? "dry-running..." : "analyzing...";
   try {
     const res = await fetch("/api/explain", {
       method: "POST",
@@ -455,8 +492,12 @@ async function generate(dryRun = false, forceRefresh = false) {
 async function explainWithAi() {
   const repo = el("repoInput").value.trim();
   const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
-  const st = state.stages.find((s) => s.id === state.activeNodeId);
-  const scope = st ? `layer:${st.name}` : "overview";
+  const comp = state.components.find((c) => c.id === state.activeCompId);
+  const scope = state.activeFile
+    ? `file:${state.activeFile}`
+    : comp
+      ? `component:${comp.name}`
+      : "overview";
 
   const cached = state.cache[key]?.graph?.notes?.[scope];
   if (cached) {
@@ -471,10 +512,12 @@ async function explainWithAi() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         repo,
-        component: st?.name || null,
-        question: st
-          ? `Explain the ${st.name} component in ${repo}: main entrypoints, methods/functions, upstream/downstream calls, and edge cases.`
-          : `Explain the high-level architecture and main data flows of ${repo}.`,
+        component: comp?.name || null,
+        question: state.activeFile
+          ? `Explain ${state.activeFile} in ${repo}: role, key methods/classes, and connected upstream/downstream components.`
+          : comp
+            ? `Explain the ${comp.name} component in ${repo}: responsibilities, classes/methods, and how requests flow through it.`
+            : `Explain the high-level architecture of ${repo} and how its components connect end to end.`,
       }),
     });
     const data = await res.json();
@@ -491,8 +534,8 @@ async function askQuestion() {
   if (!q) return;
   const repo = el("repoInput").value.trim();
   const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
-  const st = state.stages.find((s) => s.id === state.activeNodeId);
-  const scope = `qa:${st?.name || "repo"}:${q.toLowerCase()}`;
+  const comp = state.components.find((c) => c.id === state.activeCompId);
+  const scope = `qa:${comp?.name || "repo"}:${q.toLowerCase()}`;
 
   const cached = state.cache[key]?.graph?.notes?.[scope];
   if (cached) {
@@ -505,7 +548,7 @@ async function askQuestion() {
     const res = await fetch("/api/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repo, component: st?.name || null, question: q }),
+      body: JSON.stringify({ repo, component: comp?.name || null, question: q }),
     });
     const data = await res.json();
     const answer = data.answer || JSON.stringify(data, null, 2);
@@ -523,8 +566,9 @@ el("cachedSelect").addEventListener("change", async (e) => {
   el("repoInput").value = entry.repo;
   el("refInput").value = entry.ref || "";
   el("layerSelect").value = entry.layer || "";
-  state.activeNodeId = null;
-  state.history = [{ nodeId: null }];
+  state.activeCompId = null;
+  state.activeFile = null;
+  state.history = [{ compId: null, file: null }];
   state.historyIndex = 0;
   syncNav();
   await applyExplainedData(entry.data, key, true);
@@ -539,14 +583,12 @@ el("clearCacheBtn").addEventListener("click", () => {
 
 el("repoForm").addEventListener("submit", (e) => { e.preventDefault(); generate(false, true); });
 el("dryRunBtn").addEventListener("click", () => generate(true, true));
-
 el("zoomInBtn").addEventListener("click", () => setZoom(state.zoom + 0.15));
 el("zoomOutBtn").addEventListener("click", () => setZoom(state.zoom - 0.15));
 el("zoomResetBtn").addEventListener("click", () => setZoom(1));
 
 el("copyCodeBtn").addEventListener("click", async () => {
-  if (!state.mermaidCode) return;
-  await navigator.clipboard?.writeText(state.mermaidCode);
+  await navigator.clipboard?.writeText(el("codeSnippet").textContent || state.mermaidCode);
   el("statusText").textContent = "mermaid copied";
 });
 el("downloadSvgBtn").addEventListener("click", () => {
@@ -566,40 +608,36 @@ el("graphBtn").addEventListener("click", () => {
   const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
   const entry = state.cache[key];
   if (!entry?.graph) return;
-  const nodes = Object.values(entry.graph.nodes);
   el("aiOutput").textContent = JSON.stringify({
     repo: entry.repo,
     savedAt: entry.savedAt,
-    layers: nodes.filter((n) => n.type === "layer").length,
-    functionsAndEntries: nodes.filter((n) => !["repository", "layer"].includes(n.type)).length,
+    nodes: Object.keys(entry.graph.nodes).length,
     edges: entry.graph.edges.length,
     notes: entry.graph.notes || {},
   }, null, 2);
 });
 
 el("mermaidBtn").addEventListener("click", () => {
-  const st = state.stages.find((s) => s.id === state.activeNodeId);
-  el("aiOutput").textContent = st ? st.mermaid : state.mermaidCode || "";
+  el("aiOutput").textContent = el("codeSnippet").textContent || state.mermaidCode;
 });
 
 el("explainAiBtn").addEventListener("click", explainWithAi);
 el("askBtn").addEventListener("click", askQuestion);
 
-el("homeBtn").addEventListener("click", () => goFullDiagram(true));
+el("homeBtn").addEventListener("click", () => navigate(null, null, true));
 el("backBtn").addEventListener("click", async () => {
   if (state.historyIndex <= 0) return;
   state.historyIndex -= 1;
   const prev = state.history[state.historyIndex];
-  if (prev.nodeId) await openNode(prev.nodeId, false);
-  else await goFullDiagram(false);
+  await navigate(prev.compId, prev.file, false);
 });
 el("prevNodeBtn").addEventListener("click", () => {
-  const st = state.stages.find((s) => s.id === state.activeNodeId);
-  if (st?.prevId) openNode(st.prevId, true);
+  const comp = state.components.find((c) => c.id === state.activeCompId);
+  if (comp?.prevId) navigate(comp.prevId, null, true);
 });
 el("nextNodeBtn").addEventListener("click", () => {
-  const st = state.stages.find((s) => s.id === state.activeNodeId);
-  if (st?.nextId) openNode(st.nextId, true);
+  const comp = state.components.find((c) => c.id === state.activeCompId);
+  if (comp?.nextId) navigate(comp.nextId, null, true);
 });
 
 state.cache = loadCache();
