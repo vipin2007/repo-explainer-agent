@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Repo Explainer — GitDiagram + DeepWiki Studio</title>
+  <title>GitDiagram — Repo Explainer</title>
   <style>
     :root {
       --bg: #fffdf7;
@@ -12,7 +12,6 @@
       --muted: #5c564f;
       --line: #1b1917;
       --accent: #f3c64f;
-      --accent-soft: #fef3c7;
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       --sans: "Space Grotesk", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
@@ -27,13 +26,13 @@
       min-height: 100vh;
     }
     .page {
-      max-width: 1420px;
+      max-width: 1180px;
       margin: 0 auto;
-      padding: 18px 22px 48px;
+      padding: 24px 20px 56px;
       display: grid;
       gap: 14px;
     }
-    .top-bar {
+    .header {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
@@ -41,7 +40,7 @@
       gap: 10px;
     }
     .brand { display: flex; align-items: baseline; gap: 10px; }
-    .brand-mark {
+    .brand-box {
       font-size: 24px;
       font-weight: 800;
       letter-spacing: -0.03em;
@@ -50,14 +49,13 @@
       padding: 2px 10px;
       box-shadow: 3px 3px 0 var(--line);
     }
-    .brand-sub { font-family: var(--mono); font-size: 12px; color: var(--muted); }
-    .nav-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .brand-note { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+    .top-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
-    .repo-bar {
+    .input-bar {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
-      align-items: center;
       background: var(--paper);
       border: 2px solid var(--line);
       padding: 10px;
@@ -69,41 +67,25 @@
       border: 2px solid var(--line);
       background: var(--paper);
       color: var(--ink);
-      padding: 7px 11px;
+      padding: 8px 12px;
       border-radius: 0;
     }
-    .repo-in { flex: 1; min-width: 240px; font-family: var(--mono); }
-    .ref-in { width: 110px; font-family: var(--mono); }
+    .repo-in { flex: 1; min-width: 260px; font-family: var(--mono); }
+    .ref-in { width: 115px; font-family: var(--mono); }
     button { cursor: pointer; font-weight: 700; box-shadow: 2px 2px 0 var(--line); }
     button:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--line); }
     button.primary { background: var(--accent); }
-    button.active-mode { background: var(--line); color: var(--paper); }
     button:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
     .mini { padding: 4px 9px; font-size: 12px; font-family: var(--mono); }
 
-    .workspace {
-      display: grid;
-      grid-template-columns: minmax(0, 1.45fr) minmax(340px, 0.9fr);
-      gap: 14px;
-      align-items: start;
-    }
-    .workspace.diagram-full { grid-template-columns: minmax(0, 1fr) 0px; }
-    .workspace.diagram-full .wiki-card { display: none; }
-    .workspace.wiki-full { grid-template-columns: 0px minmax(0, 1fr); }
-    .workspace.wiki-full .canvas-card { display: none; }
-    @media (max-width: 1020px) {
-      .workspace, .workspace.diagram-full, .workspace.wiki-full { grid-template-columns: 1fr; }
-      .workspace.diagram-full .wiki-card, .workspace.wiki-full .canvas-card { display: grid; }
-    }
-
-    .canvas-card, .wiki-card {
+    .diagram-card {
       background: var(--paper);
       border: 2px solid var(--line);
       box-shadow: 6px 6px 0 var(--line);
       display: grid;
-      min-width: 0;
+      grid-template-rows: auto auto minmax(460px, 1fr) auto;
     }
-    .card-head {
+    .diagram-head {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
@@ -113,10 +95,10 @@
       border-bottom: 2px solid var(--line);
       background: #faf6ec;
     }
-    .card-title { font-family: var(--mono); font-size: 13px; font-weight: 700; }
-    .card-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .diagram-title { font-family: var(--mono); font-size: 13px; font-weight: 700; }
+    .diagram-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
-    .stage-strip {
+    .node-strip {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
@@ -124,44 +106,37 @@
       border-bottom: 1.5px solid var(--line);
       background: var(--bg);
     }
-    .stage-chip {
-      padding: 4px 10px;
-      font-size: 12px;
-      font-family: var(--mono);
-      box-shadow: 2px 2px 0 var(--line);
-    }
-    .stage-chip.active { background: var(--line); color: var(--paper); }
+    .node-chip { padding: 4px 10px; font-size: 12px; font-family: var(--mono); }
+    .node-chip.active { background: var(--line); color: var(--paper); }
 
-    .diagram-viewport {
-      position: relative;
-      padding: 18px;
+    .canvas-stage {
+      padding: 20px;
       overflow: auto;
       display: flex;
       align-items: center;
       justify-content: center;
-      min-height: 430px;
+      min-height: 460px;
     }
-    .diagram-zoom {
+    .zoom-box {
       transform-origin: center center;
       transition: transform 0.12s ease;
       width: 100%;
       display: flex;
       justify-content: center;
     }
-    .mermaid { margin: 0; font-size: 13.5px; }
+    .mermaid { margin: 0; font-size: 14px; }
 
-    .drill-drawer {
+    .drill-panel {
       display: none;
       border-top: 2px solid var(--line);
       background: #faf6ec;
       padding: 14px;
       gap: 10px;
     }
-    .drill-drawer.open { display: grid; }
-    .drill-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
-    .drill-grid { display: grid; grid-template-columns: minmax(210px, 1fr) minmax(0, 1.35fr); gap: 10px; }
-    @media (max-width: 820px) { .drill-grid { grid-template-columns: 1fr; } }
-
+    .drill-panel.open { display: grid; }
+    .drill-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+    .drill-cols { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 1.4fr); gap: 10px; }
+    @media (max-width: 820px) { .drill-cols { grid-template-columns: 1fr; } }
     .box {
       border: 2px solid var(--line);
       background: var(--paper);
@@ -177,9 +152,9 @@
       max-height: 180px;
       overflow: auto;
     }
-    .file-list a { color: var(--ink); text-decoration: underline; }
+    .file-list a { color: var(--ink); }
 
-    .status-foot {
+    .diagram-foot {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
@@ -191,70 +166,50 @@
       background: #faf6ec;
     }
 
-    .wiki-body { padding: 14px; display: grid; gap: 12px; }
-    .wiki-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
-    .wiki-tab { padding: 5px 9px; font-size: 11.5px; font-family: var(--mono); box-shadow: 2px 2px 0 var(--line); }
-    .wiki-tab.active { background: var(--accent); }
-    .wiki-prose {
+    .drawer {
+      display: none;
+      background: var(--paper);
       border: 2px solid var(--line);
-      background: var(--bg);
-      padding: 12px;
-      font-size: 13px;
-      line-height: 1.55;
-      white-space: pre-wrap;
-      max-height: 290px;
-      overflow: auto;
+      box-shadow: 4px 4px 0 var(--line);
+      padding: 14px;
+      gap: 10px;
     }
-    .comp-list { display: grid; gap: 6px; max-height: 200px; overflow: auto; }
-    .comp-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      border: 1.5px solid var(--line);
-      background: var(--bg);
-      padding: 7px 10px;
-      font-size: 12px;
-      font-family: var(--mono);
-    }
-    .comp-row.selected { background: var(--accent-soft); }
-    .comp-row button { padding: 2px 7px; font-size: 11px; box-shadow: none; }
-
-    .qa-box { display: grid; gap: 8px; border-top: 2px solid var(--line); padding-top: 10px; }
-    .qa-row { display: flex; gap: 6px; }
+    .drawer.open { display: grid; }
+    .drawer-head { display: flex; justify-content: space-between; align-items: center; }
+    .qa-row { display: flex; gap: 8px; }
     .qa-row input { flex: 1; font-family: var(--mono); }
-    .output-pre {
+    .out-pre {
       margin: 0;
       white-space: pre-wrap;
       font-family: var(--mono);
-      font-size: 12px;
+      font-size: 12.5px;
       background: var(--bg);
       border: 1.5px solid var(--line);
-      padding: 10px;
-      min-height: 92px;
-      max-height: 240px;
+      padding: 12px;
+      max-height: 300px;
       overflow: auto;
     }
   </style>
 </head>
 <body>
   <div class="page">
-    <header class="top-bar">
+    <header class="header">
       <div class="brand">
-        <div class="brand-mark">gitdiagram + wiki</div>
-        <div class="brand-sub">one-screen architecture map + grounded repo wiki</div>
+        <div class="brand-box">gitdiagram</div>
+        <div class="brand-note">one architecture diagram per repo</div>
       </div>
-      <div class="nav-actions">
+      <div class="top-actions">
         <button id="backBtn" class="mini" type="button" style="display:none;">&larr; Back</button>
-        <button id="homeBtn" class="mini" type="button" style="display:none;">Main Diagram</button>
-        <button id="summaryBtn" class="mini" type="button">Summary</button>
-        <button id="explainAiBtn" class="mini" type="button">Explain AI</button>
+        <button id="homeBtn" class="mini" type="button" style="display:none;">Full Diagram</button>
+        <button id="summaryBtn" class="mini" type="button">Overview</button>
+        <button id="mermaidBtn" class="mini" type="button">Mermaid Code</button>
+        <button id="askToggleBtn" class="mini" type="button">Ask</button>
       </div>
     </header>
 
-    <form class="repo-bar" id="repoForm">
+    <form class="input-bar" id="repoForm">
       <input id="repoInput" class="repo-in" type="text" value="vipin2007/repo-explainer-agent" placeholder="https://github.com/owner/repo or owner/repo" />
-      <input id="refInput" class="ref-in" type="text" placeholder="branch/ref" />
+      <input id="refInput" class="ref-in" type="text" placeholder="ref" />
       <select id="layerSelect" title="Optional layer filter">
         <option value="">all layers</option>
         <option value="controller">controller</option>
@@ -262,94 +217,69 @@
         <option value="repository">repository</option>
       </select>
       <button id="dryRunBtn" type="button">Dry Run</button>
-      <button id="explainBtn" class="primary" type="submit">Generate</button>
+      <button id="generateBtn" class="primary" type="submit">Diagram</button>
     </form>
 
-    <main class="workspace" id="workspace">
-      <section class="canvas-card">
-        <div class="card-head">
-          <div class="card-title" id="diagramTitle">vipin2007/repo-explainer-agent</div>
-          <div class="card-controls">
-            <button id="zoomOutBtn" class="mini" type="button">-</button>
-            <span class="mini" id="zoomLabel" style="border:none;box-shadow:none;">100%</span>
-            <button id="zoomInBtn" class="mini" type="button">+</button>
-            <button id="zoomResetBtn" class="mini" type="button">Reset</button>
-            <button id="copyCodeBtn" class="mini" type="button">Copy Mermaid</button>
-            <button id="downloadSvgBtn" class="mini" type="button">Download SVG</button>
-            <button id="focusDiagramBtn" class="mini" type="button">Full Canvas</button>
+    <section class="diagram-card">
+      <div class="diagram-head">
+        <div class="diagram-title" id="diagramTitle">vipin2007/repo-explainer-agent</div>
+        <div class="diagram-tools">
+          <button id="zoomOutBtn" class="mini" type="button">-</button>
+          <span class="mini" id="zoomLabel" style="border:none;box-shadow:none;">100%</span>
+          <button id="zoomInBtn" class="mini" type="button">+</button>
+          <button id="zoomResetBtn" class="mini" type="button">Reset</button>
+          <button id="copyCodeBtn" class="mini" type="button">Copy Mermaid</button>
+          <button id="downloadSvgBtn" class="mini" type="button">Download SVG</button>
+        </div>
+      </div>
+
+      <div class="node-strip" id="nodeStrip"></div>
+
+      <div class="canvas-stage">
+        <div class="zoom-box" id="zoomBox">
+          <pre class="mermaid" id="mainMermaid"></pre>
+        </div>
+      </div>
+
+      <section class="drill-panel" id="drillPanel">
+        <div class="drill-top">
+          <strong id="drillTitle">Component</strong>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button id="prevNodeBtn" class="mini" type="button">&larr; Prev</button>
+            <button id="nextNodeBtn" class="mini" type="button">Next &rarr;</button>
+            <button id="explainNodeBtn" class="mini primary" type="button">Explain Node</button>
+            <button id="closeDrillBtn" class="mini" type="button">Close</button>
           </div>
         </div>
-
-        <div class="stage-strip" id="stageStrip" aria-label="Clickable diagram components"></div>
-
-        <div class="diagram-viewport" id="viewport">
-          <div class="diagram-zoom" id="zoomWrap">
-            <pre class="mermaid" id="mermaidDiagram"></pre>
+        <div class="drill-cols">
+          <div class="box">
+            <h3>Files</h3>
+            <ul class="file-list" id="drillFiles"></ul>
+          </div>
+          <div class="box">
+            <h3>Sub-Diagram</h3>
+            <pre class="mermaid" id="drillMermaid"></pre>
           </div>
         </div>
-
-        <section class="drill-drawer" id="drillDrawer">
-          <div class="drill-head">
-            <strong id="drillTitle">Component Deep Dive</strong>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button id="prevNodeBtn" class="mini" type="button">&larr; Upstream</button>
-              <button id="nextNodeBtn" class="mini" type="button">Downstream &rarr;</button>
-              <button id="drillAiBtn" class="mini primary" type="button">Explain Component</button>
-              <button id="closeDrillBtn" class="mini" type="button">Close</button>
-            </div>
-          </div>
-          <div class="drill-grid">
-            <div class="box">
-              <h3>Source Links</h3>
-              <ul class="file-list" id="drillFiles"></ul>
-            </div>
-            <div class="box">
-              <h3>Connected Flow</h3>
-              <pre class="mermaid" id="drillMermaid"></pre>
-            </div>
-          </div>
-        </section>
-
-        <footer class="status-foot">
-          <span id="statusText">ready</span>
-          <span id="metaText">click any node above to inspect files &amp; connections</span>
-        </footer>
       </section>
 
-      <aside class="wiki-card">
-        <div class="card-head">
-          <div class="card-title">Wiki &amp; Ask</div>
-          <div class="card-controls">
-            <button id="copyMdBtn" class="mini" type="button">Copy .md</button>
-            <button id="focusWikiBtn" class="mini" type="button">Full Wiki</button>
-          </div>
-        </div>
-        <div class="wiki-body">
-          <div class="wiki-tabs" role="tablist">
-            <button class="wiki-tab active" data-wiki="overview" type="button">OVERVIEW.md</button>
-            <button class="wiki-tab" data-wiki="architecture" type="button">ARCHITECTURE.md</button>
-            <button class="wiki-tab" data-wiki="flows" type="button">FLOWS.md</button>
-            <button class="wiki-tab" data-wiki="code" type="button">CODE_EXPLAINED.md</button>
-            <button class="wiki-tab" data-wiki="verify" type="button">GAPS</button>
-          </div>
+      <footer class="diagram-foot">
+        <span id="statusText">ready</span>
+        <span id="metaText">click a component chip to inspect files &amp; links</span>
+      </footer>
+    </section>
 
-          <div class="wiki-prose" id="wikiProse">Generate a repository diagram to populate the wiki.</div>
-
-          <div class="box" style="padding:8px 10px;">
-            <h3>Components (Click to Focus or Open on GitHub)</h3>
-            <div class="comp-list" id="componentsList"></div>
-          </div>
-
-          <div class="qa-box">
-            <div class="qa-row">
-              <input id="questionInput" type="text" placeholder="Ask about this repo or selected component..." />
-              <button id="askBtn" class="mini primary" type="button">Ask</button>
-            </div>
-            <pre class="output-pre" id="answerBox">Grounded answers appear here.</pre>
-          </div>
-        </div>
-      </aside>
-    </main>
+    <section class="drawer" id="drawer">
+      <div class="drawer-head">
+        <strong id="drawerTitle">Overview</strong>
+        <button id="closeDrawerBtn" class="mini" type="button">Close</button>
+      </div>
+      <pre class="out-pre" id="drawerOut"></pre>
+      <div class="qa-row">
+        <input id="questionInput" type="text" placeholder="Ask about this repository..." />
+        <button id="askBtn" class="mini primary" type="button">Ask</button>
+      </div>
+    </section>
   </div>
 
   <script type="module">
