@@ -13,6 +13,11 @@ dependencies = [
     "uvicorn>=0.30.0",
 ]
 
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+]
+
 [tool.uv.sources]
 repo-explainer-core = { workspace = true }
 repo-explainer-agent-pipeline = { workspace = true }
