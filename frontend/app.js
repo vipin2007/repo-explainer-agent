@@ -2,9 +2,49 @@ const state = {
   data: null,
   selectedComponent: null,
   activeTab: "overview",
+  history: [],
+  historyIndex: -1,
+  panelMode: "default", // default | left-expanded | right-expanded | both-balanced
+  leftCollapsed: false,
+  rightCollapsed: false,
 };
 
 const el = (id) => document.getElementById(id);
+
+function syncBackButton() {
+  const btn = el("backBtn");
+  if (!btn) return;
+  btn.disabled = state.historyIndex <= 0;
+}
+
+function recordHistory(entry) {
+  const current = state.history[state.historyIndex];
+  const serialized = JSON.stringify(entry);
+  if (current && JSON.stringify(current) === serialized) return;
+  state.history = state.history.slice(0, state.historyIndex + 1);
+  state.history.push(entry);
+  state.historyIndex = state.history.length - 1;
+  syncBackButton();
+}
+
+function applyPanelLayout() {
+  const grid = el("workspaceGrid");
+  const left = el("leftPanel");
+  const right = el("rightPanel");
+  grid.classList.remove("left-expanded", "right-expanded", "both-balanced");
+
+  if (state.panelMode === "left-expanded") grid.classList.add("left-expanded");
+  if (state.panelMode === "right-expanded") grid.classList.add("right-expanded");
+  if (state.panelMode === "both-balanced") grid.classList.add("both-balanced");
+
+  left.classList.toggle("collapsed", state.leftCollapsed);
+  right.classList.toggle("collapsed", state.rightCollapsed);
+
+  el("leftExpandBtn").textContent = state.panelMode === "left-expanded" ? "Restore" : "Expand";
+  el("rightExpandBtn").textContent = state.panelMode === "right-expanded" ? "Restore" : "Expand";
+  el("leftToggleBtn").textContent = state.leftCollapsed ? "Open" : "Shrink";
+  el("rightToggleBtn").textContent = state.rightCollapsed ? "Open" : "Shrink";
+}
 
 function setPipelineStatus(statusText, isDryRun = false) {
   const nodes = ["discover", "profile", "summarize", "render", "verify"];
@@ -29,7 +69,7 @@ function buildMermaidFromData(data) {
   Render --> Verify[verify]`;
   }
   const lines = ["flowchart LR"];
-  const ids = comps.map((c, i) => `C${i}`);
+  const ids = comps.map((_, i) => `C${i}`);
   comps.forEach((c, i) => {
     const safeLabel = String(c.name || `Comp ${i}`).replace(/["\[\]]/g, "");
     lines.push(`  ${ids[i]}["${safeLabel}"]`);
@@ -81,6 +121,13 @@ function renderComponents(components) {
     item.addEventListener("click", () => {
       state.selectedComponent = comp;
       renderComponents(components);
+      recordHistory({
+        repo: el("repoInput").value.trim(),
+        ref: el("refInput").value.trim(),
+        tab: state.activeTab,
+        component: comp.name || null,
+        data: state.data,
+      });
     });
     list.appendChild(item);
   });
@@ -157,7 +204,13 @@ async function renderTabContent() {
   }
 }
 
-async function runExplain(dryRun = false) {
+function openSummaryDrawer(title, body) {
+  el("summaryTitle").textContent = title;
+  el("summaryBody").textContent = body;
+  el("summaryDrawer").classList.add("open");
+}
+
+async function runExplain(dryRun = false, pushHistory = true) {
   const repo = el("repoInput").value.trim();
   const ref = el("refInput").value.trim();
   if (!repo) return;
@@ -186,11 +239,56 @@ async function runExplain(dryRun = false) {
 
     renderComponents(data.components || []);
     await renderTabContent();
+
+    if (pushHistory) {
+      recordHistory({
+        repo,
+        ref,
+        tab: state.activeTab,
+        component: state.selectedComponent?.name || null,
+        data,
+      });
+    }
   } catch (err) {
     el("statusPill").textContent = "Error";
     el("statusPill").className = "pill";
     setPipelineStatus("Check logs", dryRun);
     el("tabContent").innerHTML = `<h2>Run Failed</h2><p class="muted">${err.message}</p>`;
+  }
+}
+
+async function askAiExplanation(mode) {
+  const repo = el("repoInput").value.trim();
+  if (!repo) return;
+  const target = state.selectedComponent?.name || "entire repository";
+  const question =
+    mode === "summary"
+      ? `Provide a concise executive summary of the ${repo} project, its architecture, key modules, and main risks.`
+      : `Explain ${target} in ${repo} with AI: responsibilities, request/data flow, dependencies, and edge cases.`;
+
+  openSummaryDrawer(
+    mode === "summary" ? `Project Summary — ${repo}` : `Explain with AI — ${target}`,
+    "Generating grounded AI response..."
+  );
+
+  try {
+    const res = await fetch("/api/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        repo,
+        component: mode === "summary" ? null : state.selectedComponent?.name || null,
+        question,
+      }),
+    });
+    const data = await res.json();
+    const answer = data.answer || state.data?.overview || JSON.stringify(data, null, 2);
+    openSummaryDrawer(
+      mode === "summary" ? `Project Summary — ${repo}` : `Explain with AI — ${target}`,
+      answer
+    );
+  } catch (err) {
+    openSummaryDrawer("AI Request Failed", `Error: ${err.message}`);
   }
 }
 
@@ -215,20 +313,80 @@ async function askQuestion() {
   }
 }
 
+el("backBtn").addEventListener("click", async () => {
+  if (state.historyIndex <= 0) return;
+  state.historyIndex -= 1;
+  const prev = state.history[state.historyIndex];
+  el("repoInput").value = prev.repo || "";
+  el("refInput").value = prev.ref || "";
+  state.activeTab = prev.tab || "overview";
+  state.data = prev.data || null;
+  const comps = state.data?.components || [];
+  state.selectedComponent = comps.find((c) => c.name === prev.component) || comps[0] || null;
+
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === state.activeTab));
+  el("repoPill").textContent = `repo: ${prev.repo || "—"}${prev.ref ? `@${prev.ref}` : ""}`;
+  renderComponents(comps);
+  await renderTabContent();
+  syncBackButton();
+});
+
+el("explainAiBtn").addEventListener("click", () => askAiExplanation("explain"));
+el("summaryBtn").addEventListener("click", () => askAiExplanation("summary"));
+el("closeSummaryBtn").addEventListener("click", () => el("summaryDrawer").classList.remove("open"));
+
+el("leftExpandBtn").addEventListener("click", () => {
+  state.leftCollapsed = false;
+  state.panelMode = state.panelMode === "left-expanded" ? "default" : "left-expanded";
+  applyPanelLayout();
+});
+el("rightExpandBtn").addEventListener("click", () => {
+  state.rightCollapsed = false;
+  state.panelMode = state.panelMode === "right-expanded" ? "default" : "right-expanded";
+  applyPanelLayout();
+});
+el("leftToggleBtn").addEventListener("click", () => {
+  state.leftCollapsed = !state.leftCollapsed;
+  if (!state.leftCollapsed && state.rightCollapsed) state.panelMode = "left-expanded";
+  applyPanelLayout();
+});
+el("rightToggleBtn").addEventListener("click", () => {
+  state.rightCollapsed = !state.rightCollapsed;
+  if (!state.rightCollapsed && state.leftCollapsed) state.panelMode = "right-expanded";
+  applyPanelLayout();
+});
+el("resetPanelsBtn").addEventListener("click", () => {
+  state.panelMode = "default";
+  state.leftCollapsed = false;
+  state.rightCollapsed = false;
+  applyPanelLayout();
+});
+
 document.querySelectorAll(".tab").forEach((btn) => {
   btn.addEventListener("click", async () => {
     document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
     btn.classList.add("active");
     state.activeTab = btn.dataset.tab;
     await renderTabContent();
+    if (state.data) {
+      recordHistory({
+        repo: el("repoInput").value.trim(),
+        ref: el("refInput").value.trim(),
+        tab: state.activeTab,
+        component: state.selectedComponent?.name || null,
+        data: state.data,
+      });
+    }
   });
 });
 
-el("explainBtn").addEventListener("click", () => runExplain(false));
-el("dryRunBtn").addEventListener("click", () => runExplain(true));
+el("explainBtn").addEventListener("click", () => runExplain(false, true));
+el("dryRunBtn").addEventListener("click", () => runExplain(true, true));
 el("layerSelect").addEventListener("change", () => {
   if (state.data) renderComponents(state.data.components || []);
 });
 el("askBtn").addEventListener("click", askQuestion);
 
-runExplain(false);
+applyPanelLayout();
+syncBackButton();
+runExplain(false, true);

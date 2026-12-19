@@ -37,13 +37,18 @@
       padding: 14px 24px;
     }
     .topbar {
-      max-width: 1380px;
+      max-width: 1440px;
       margin: 0 auto;
       display: flex;
       flex-wrap: wrap;
       gap: 12px;
       align-items: center;
       justify-content: space-between;
+    }
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
     }
     .brand {
       display: flex;
@@ -65,7 +70,7 @@
       gap: 8px;
       align-items: center;
       flex: 1;
-      max-width: 960px;
+      max-width: 980px;
     }
     input, select, button {
       font-family: var(--sans);
@@ -87,15 +92,23 @@
     }
     button:hover { border-color: var(--accent); }
     button:active { transform: translateY(1px); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     button.primary {
       background: linear-gradient(135deg, #0284c7, #0ea5e9);
       border-color: transparent;
       color: #fff;
     }
     button.secondary { background: var(--panel-2); color: var(--text); }
+    button.ghost { background: transparent; color: var(--text); }
+    button.icon-btn {
+      padding: 5px 9px;
+      font-size: 11px;
+      font-family: var(--mono);
+      background: var(--panel-2);
+    }
 
     .container {
-      max-width: 1380px;
+      max-width: 1440px;
       margin: 20px auto;
       padding: 0 24px 40px;
       display: grid;
@@ -143,23 +156,89 @@
     .pill.ok { border-color: rgba(52, 211, 153, 0.45); color: var(--accent-2); }
     .pill.warn { border-color: rgba(251, 191, 36, 0.45); color: var(--warn); }
 
+    .action-ribbon {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .ribbon-title { font-size: 13px; font-weight: 600; }
+    .ribbon-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .ribbon-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    .summary-drawer {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      display: none;
+      gap: 10px;
+    }
+    .summary-drawer.open { display: grid; }
+    .summary-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .summary-body {
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--text);
+      white-space: pre-wrap;
+    }
+
     .workspace {
       display: grid;
-      grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr);
+      grid-template-columns: minmax(0, var(--left-fr, 1.65fr)) minmax(300px, var(--right-fr, 1fr));
       gap: 16px;
       align-items: start;
     }
+    .workspace.left-expanded {
+      grid-template-columns: minmax(0, 1fr) 64px;
+    }
+    .workspace.right-expanded {
+      grid-template-columns: 64px minmax(0, 1fr);
+    }
+    .workspace.both-balanced {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
     @media (max-width: 1000px) {
       .pipeline-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .workspace { grid-template-columns: 1fr; }
+      .workspace,
+      .workspace.left-expanded,
+      .workspace.right-expanded,
+      .workspace.both-balanced { grid-template-columns: 1fr; }
     }
     .card {
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 18px;
+      min-width: 0;
     }
-    .card h2, .card h3 { margin: 0 0 10px; font-size: 15px; letter-spacing: -0.01em; }
+    .card.collapsed {
+      padding: 14px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .card.collapsed .collapsible-body { display: none; }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .card-head h2, .card-head h3, .card h3 { margin: 0; font-size: 15px; letter-spacing: -0.01em; }
+    .panel-btns { display: flex; gap: 6px; }
     .tabs {
       display: flex;
       flex-wrap: wrap;
@@ -228,9 +307,12 @@
 <body>
   <header>
     <div class="topbar">
-      <div class="brand">
-        <span class="brand-dot"></span>
-        <span>Repo Explainer Agent</span>
+      <div class="brand-group">
+        <button id="backBtn" class="ghost" type="button" title="Go back in history" disabled>← Back</button>
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span>Repo Explainer Agent</span>
+        </div>
       </div>
       <div class="controls">
         <input id="repoInput" class="repo-input" type="text" value="vipin2007/springboot-demo-mcp" placeholder="owner/repo or local path" />
@@ -248,6 +330,26 @@
   </header>
 
   <main class="container">
+    <section class="action-ribbon" aria-label="AI explanation and project summary">
+      <div>
+        <div class="ribbon-title">AI Project Intelligence</div>
+        <div class="ribbon-sub">Generate a grounded AI explanation for the active selection or a concise summary of the project.</div>
+      </div>
+      <div class="ribbon-actions">
+        <button id="explainAiBtn" class="primary" type="button">Explain with AI</button>
+        <button id="summaryBtn" class="secondary" type="button">Project Summary</button>
+        <button id="resetPanelsBtn" class="ghost" type="button">Reset Panels</button>
+      </div>
+    </section>
+
+    <section class="summary-drawer" id="summaryDrawer" aria-live="polite">
+      <div class="summary-header">
+        <strong id="summaryTitle">AI Output</strong>
+        <button id="closeSummaryBtn" class="icon-btn" type="button">Close</button>
+      </div>
+      <div class="summary-body" id="summaryBody"></div>
+    </section>
+
     <section class="pipeline-bar" aria-label="5-node LangGraph pipeline">
       <div class="node-card" data-node="discover"><span class="step">01 · Deterministic</span><span class="name">discover</span><span class="meta" id="node-discover">Ready</span></div>
       <div class="node-card" data-node="profile"><span class="step">02 · No LLM</span><span class="name">profile</span><span class="meta" id="node-profile">Ready</span></div>
@@ -263,41 +365,58 @@
       <span class="pill" id="tokenPill">tokens: logged</span>
     </section>
 
-    <section class="workspace">
-      <div class="card">
-        <div class="tabs" role="tablist">
-          <button class="tab active" data-tab="overview" type="button">OVERVIEW.md</button>
-          <button class="tab" data-tab="architecture" type="button">ARCHITECTURE.md</button>
-          <button class="tab" data-tab="flows" type="button">FLOWS.md</button>
-          <button class="tab" data-tab="code" type="button">CODE_EXPLAINED.md</button>
-          <button class="tab" data-tab="glossary" type="button">GLOSSARY.md</button>
-          <button class="tab" data-tab="verify" type="button">Verify & Gaps</button>
+    <section class="workspace" id="workspaceGrid">
+      <div class="card" id="leftPanel">
+        <div class="card-head">
+          <h2>Documentation & Diagrams</h2>
+          <div class="panel-btns">
+            <button id="leftExpandBtn" class="icon-btn" type="button" title="Expand/Shrink Docs Panel">Expand</button>
+            <button id="leftToggleBtn" class="icon-btn" type="button" title="Collapse/Restore Docs Panel">Shrink</button>
+          </div>
         </div>
+        <div class="collapsible-body">
+          <div class="tabs" role="tablist">
+            <button class="tab active" data-tab="overview" type="button">OVERVIEW.md</button>
+            <button class="tab" data-tab="architecture" type="button">ARCHITECTURE.md</button>
+            <button class="tab" data-tab="flows" type="button">FLOWS.md</button>
+            <button class="tab" data-tab="code" type="button">CODE_EXPLAINED.md</button>
+            <button class="tab" data-tab="glossary" type="button">GLOSSARY.md</button>
+            <button class="tab" data-tab="verify" type="button">Verify & Gaps</button>
+          </div>
 
-        <div id="tabContent">
-          <h2 id="overviewTitle">Select a repository and click Explain Repo</h2>
-          <p class="muted" id="overviewSummary"></p>
-          <div class="diagram-box">
-            <pre class="mermaid" id="mermaidDiagram">flowchart LR
+          <div id="tabContent">
+            <h2 id="overviewTitle">Select a repository and click Explain Repo</h2>
+            <p class="muted" id="overviewSummary"></p>
+            <div class="diagram-box">
+              <pre class="mermaid" id="mermaidDiagram">flowchart LR
   A[discover] --> B[profile]
   B --> C[summarize]
   C --> D[render]
   D --> E[verify]</pre>
+            </div>
+            <h3>Layer & Execution Walkthrough</h3>
+            <ol class="walkthrough" id="walkthroughList"></ol>
           </div>
-          <h3>Layer & Execution Walkthrough</h3>
-          <ol class="walkthrough" id="walkthroughList"></ol>
         </div>
       </div>
 
-      <aside class="card">
-        <h3>Components & Call Graph</h3>
-        <div class="comp-list" id="componentsList"></div>
+      <aside class="card" id="rightPanel">
+        <div class="card-head">
+          <h3>Components & AI Q&A</h3>
+          <div class="panel-btns">
+            <button id="rightExpandBtn" class="icon-btn" type="button" title="Expand/Shrink Component Panel">Expand</button>
+            <button id="rightToggleBtn" class="icon-btn" type="button" title="Collapse/Restore Component Panel">Shrink</button>
+          </div>
+        </div>
+        <div class="collapsible-body">
+          <div class="comp-list" id="componentsList"></div>
 
-        <div class="qa-box">
-          <h3>Ask About Selected Component</h3>
-          <input id="questionInput" type="text" placeholder="e.g., Trace controller -> service -> repository flow" />
-          <button id="askBtn" class="secondary" type="button">Ask Agent</button>
-          <div class="qa-answer" id="answerBox">Select a component on the left or above, then ask a grounded question.</div>
+          <div class="qa-box">
+            <h3>Ask About Selected Component</h3>
+            <input id="questionInput" type="text" placeholder="e.g., Trace controller -> service -> repository flow" />
+            <button id="askBtn" class="secondary" type="button">Ask Agent</button>
+            <div class="qa-answer" id="answerBox">Select a component above, then ask a grounded question.</div>
+          </div>
         </div>
       </aside>
     </section>
