@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Repo Explainer Agent</title>
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+    mermaid.initialize({ startOnLoad: false, theme: "default" });
+    window.__mermaid = mermaid;
+  </script>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #f6f8fa; color: #1f2328; }
+    header { background: #fff; border-bottom: 1px solid #d0d7de; padding: 12px 20px; display: flex; gap: 8px; flex-wrap: wrap; }
+    input { padding: 8px 10px; border: 1px solid #8c959f; border-radius: 6px; min-width: 340px; }
+    button { padding: 8px 14px; border: 1px solid #1f2328; border-radius: 6px; background: #1f2328; color: #fff; cursor: pointer; }
+    button.secondary { background: #fff; color: #1f2328; }
+    .breadcrumbs { padding: 10px 20px; background: #eef2f6; font-size: 14px; display: flex; gap: 6px; flex-wrap: wrap; }
+    .layout { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; padding: 16px 20px; }
+    .card { background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    .node-item { border: 1px solid #d0d7de; border-radius: 6px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; }
+    .node-item:hover { border-color: #0969da; background: #f6f8fa; }
+    .meta { font-size: 12px; color: #57606a; }
+    pre { background: #f6f8fa; padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <input id="sourceInput" value="vipin2007/springboot-demo-mcp" placeholder="Local path or GitHub URL / owner/repo" />
+    <button id="analyzeBtn">Explain Repo</button>
+  </header>
+  <div id="breadcrumbs" class="breadcrumbs">Ready</div>
+  <div class="layout">
+    <div>
+      <div class="card">
+        <h2 id="title">Overview</h2>
+        <p id="summary">Enter a local folder path or GitHub repository above.</p>
+        <div id="diagram"></div>
+      </div>
+      <div class="card">
+        <h3>Clickable Components</h3>
+        <div id="nodesList"></div>
+      </div>
+    </div>
+    <div>
+      <div class="card">
+        <h3>Step-by-Step Walkthrough</h3>
+        <ol id="stepsList"></ol>
+      </div>
+      <div class="card">
+        <h3>Ask About Selected Component</h3>
+        <input id="questionInput" style="width: 100%; min-width: 0; box-sizing: border-box; margin-bottom: 8px;" placeholder="e.g., Trace error handling and concurrency" />
+        <button id="askBtn" class="secondary">Ask Agent</button>
+        <pre id="answerBox"></pre>
+      </div>
+    </div>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
