@@ -1,66 +1,99 @@
 from __future__ import annotations
 
-import re
 from collections import defaultdict
-from pathlib import Path
+from dataclasses import dataclass, field
+from typing import Any
 
-from backend.loader import collect_files
-
-IMPORT_RE = re.compile(
-    r"^\s*(?:import\s+[\w.*]+|from\s+[\w.]+\s+import\s+[\w*, ]+|import\s+.*?\s+from\s+['\"][^'\"]+['\"])",
-    re.MULTILINE,
-)
-SYMBOL_RE = re.compile(
-    r"^\s*(?:public\s+)?(?:class|interface|record|enum|def|async\s+def|function|export\s+(?:async\s+)?function)\s+([A-Za-z0-9_]+)",
-    re.MULTILINE,
-)
-ROUTE_RE = re.compile(
-    r"@(?:GetMapping|PostMapping|PutMapping|DeleteMapping|PatchMapping|RequestMapping|app\.(?:get|post|put|delete))\([^)]*\)"
-)
+from backend.loader import RepoFile
 
 
-def build_structural_index(root: Path, scope: str = "") -> dict:
-    files = collect_files(root, scope=scope)
-    groups: dict[str, list[str]] = defaultdict(list)
+@dataclass
+class ComponentSummary:
+    name: str
+    kind: str
+    summary: str
+    files: list[str] = field(default_factory=list)
 
-    for rel in files:
-        parts = rel.split("/")
-        top = parts[0] if len(parts) > 1 else "root"
-        groups[top].append(rel)
 
-    modules = []
-    for name, member_files in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
-        modules.append(
-            {
-                "id": f"mod:{name}",
-                "label": name,
-                "kind": "module",
-                "file_count": len(member_files),
-                "files": member_files[:40],
-            }
+@dataclass
+class RepoIndex:
+    repo: str
+    source: str
+    files: list[RepoFile] = field(default_factory=list)
+    components: list[ComponentSummary] = field(default_factory=list)
+    files_by_path: dict[str, RepoFile] = field(default_factory=dict)
+
+
+def _classify_file(path: str) -> str:
+    low = path.lower()
+    if low.endswith(".java"):
+        if "controller" in low:
+            return "controller"
+        if "service" in low:
+            return "service"
+        if "repo" in low or "repository" in low:
+            return "repository"
+        if "entity" in low or "dto" in low or "model" in low:
+            return "entity-dto"
+        return "java-module"
+    if low.endswith((".py", ".ts", ".tsx", ".js", ".jsx")):
+        if "test" in low:
+            return "tests"
+        if "route" in low or "api" in low or "app" in low:
+            return "api"
+        return "code"
+    if low.endswith(("pom.xml", "build.gradle", "pyproject.toml", "package.json")):
+        return "build-config"
+    if low.endswith((".md", ".yml", ".yaml", ".properties", ".json")):
+        return "config-docs"
+    return "other"
+
+
+def build_repo_index(
+    repo: str,
+    files: list[RepoFile],
+    source: str = "github",
+) -> RepoIndex:
+    grouped: dict[str, list[str]] = defaultdict(list)
+    files_by_path: dict[str, RepoFile] = {}
+
+    for f in files:
+        files_by_path[f.path] = f
+        kind = _classify_file(f.path)
+        grouped[kind].append(f.path)
+
+    components: list[ComponentSummary] = []
+    for kind, paths in sorted(grouped.items()):
+        components.append(
+            ComponentSummary(
+                name=kind,
+                kind=kind,
+                summary=f"{len(paths)} file(s) classified as {kind}",
+                files=sorted(paths),
+            )
         )
 
-    symbols_by_file: dict[str, list[str]] = {}
-    routes_found: list[dict] = []
-    for rel in files[:80]:
-        fp = root / rel
-        try:
-            text = fp.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
-        syms = SYMBOL_RE.findall(text)
-        if syms:
-            symbols_by_file[rel] = syms[:15]
-        for idx, line in enumerate(text.splitlines(), start=1):
-            if ROUTE_RE.search(line):
-                routes_found.append({"file": rel, "line": idx, "signature": line.strip()[:140]})
+    return RepoIndex(
+        repo=repo,
+        source=source,
+        files=list(files),
+        components=components,
+        files_by_path=files_by_path,
+    )
 
+
+def index_repository(repo: str, files: list[RepoFile]) -> dict[str, Any]:
+    repo_index = build_repo_index(repo, files)
     return {
-        "repo_name": root.name,
-        "scope": scope or ".",
-        "total_files": len(files),
-        "modules": modules[:25],
-        "files_sample": files[:120],
-        "symbols_by_file": dict(list(symbols_by_file.items())[:35]),
-        "routes": routes_found[:30],
+        "repo": repo_index.repo,
+        "file_count": len(repo_index.files),
+        "components": [
+            {
+                "name": c.name,
+                "kind": c.kind,
+                "summary": c.summary,
+                "files": c.files,
+            }
+            for c in repo_index.components
+        ],
     }
