@@ -41,13 +41,13 @@
     .hero { text-align: center; padding: 6px 12px 2px; }
     .hero h1 {
       margin: 0;
-      font-size: clamp(28px, 4vw, 44px);
+      font-size: clamp(26px, 3.8vw, 42px);
       font-weight: 800;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.05em;
       text-transform: uppercase;
       color: #f8fcff;
     }
-    .hero p { margin: 6px 0 0; font-size: 13px; letter-spacing: 0.04em; color: var(--muted); }
+    .hero p { margin: 6px 0 0; font-size: 13px; letter-spacing: 0.03em; color: var(--muted); }
     .toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -144,7 +144,7 @@
       text-transform: uppercase;
       color: #e0f2fe;
     }
-    .kv { font-size: 12px; color: var(--muted); line-height: 1.45; }
+    .kv { font-size: 12px; color: var(--muted); line-height: 1.45; word-break: break-word; }
     .kv strong { color: var(--text); }
     .ul-clean { margin: 0; padding-left: 16px; font-size: 12px; color: var(--muted); line-height: 1.5; }
     .mono-box {
@@ -184,7 +184,6 @@
       display: grid;
       grid-template-columns: repeat(5, minmax(0, 1fr));
       gap: 8px;
-      position: relative;
     }
     @media (max-width: 900px) { .flow-track { grid-template-columns: 1fr; } }
     .node-box {
@@ -316,8 +315,8 @@
 <body>
   <div class="shell">
     <header class="hero">
-      <h1>Repo Explainer Agent</h1>
-      <p>AI-Powered Architecture &amp; Code Documentation Agent for Java / Spring Boot Repositories | LangGraph &amp; Gemini</p>
+      <h1 id="heroTitle">Target Project Architecture</h1>
+      <p id="heroSubtitle">Select any repository (Java, Spring Boot, React, AI-Agent, Node.js, Python) to inspect its layers &amp; flows</p>
     </header>
 
     <nav class="toolbar" aria-label="Workspace controls">
@@ -328,9 +327,11 @@
         <input id="refInput" class="ref-in" type="text" placeholder="--ref" />
         <select id="layerSelect">
           <option value="">All layers</option>
-          <option value="controller">controller</option>
-          <option value="service">service</option>
-          <option value="repository">repository</option>
+          <option value="controller">controller / api</option>
+          <option value="service">service / agent</option>
+          <option value="repository">repository / db</option>
+          <option value="ui">ui / components</option>
+          <option value="config">config / build</option>
         </select>
         <button id="dryRunBtn" type="button">Dry Run</button>
         <button id="explainBtn" class="primary" type="button">Explain Repo</button>
@@ -347,7 +348,7 @@
     <main class="blueprint-grid" id="blueprintGrid">
       <aside class="panel" id="leftPanel">
         <div class="panel-head">
-          <span class="panel-title">Input Source</span>
+          <span class="panel-title">Selected Project</span>
           <div class="panel-actions">
             <button id="leftExpandBtn" class="mini" type="button">Expand</button>
             <button id="leftShrinkBtn" class="mini" type="button">Shrink</button>
@@ -355,22 +356,19 @@
         </div>
         <div class="panel-body" style="display:grid;gap:12px;">
           <div class="subcard">
-            <h3>GitHub / Local Repo</h3>
-            <div class="kv"><strong>Target:</strong> <span id="heroRepo">vipin2007/springboot-demo-mcp</span></div>
-            <div class="kv"><strong>Engine:</strong> Gemini (config-driven)</div>
-            <div class="kv"><strong>Build:</strong> Java 17 / Spring Boot 3.x / Maven <code>pom.xml</code></div>
+            <h3>Repository Target</h3>
+            <div class="kv"><strong>Project:</strong> <span id="heroRepo">vipin2007/springboot-demo-mcp</span></div>
+            <div class="kv"><strong>Stack:</strong> <span id="stackLabel">Auto-detected</span></div>
+            <div class="kv"><strong>Source:</strong> <span id="sourceLabel">pending</span></div>
           </div>
           <div class="subcard">
-            <h3>Target Repository</h3>
-            <ul class="ul-clean">
-              <li>Walks local path or GitHub via token/ref</li>
-              <li>Classifies Controllers, Services, Repositories</li>
-              <li>Maps Entity-DTOs, Configs, and Tests</li>
-              <li>Ignores <code>target/</code>, <code>.git/</code>, <code>node_modules/</code></li>
+            <h3>Detected Layers &amp; Files</h3>
+            <ul class="ul-clean" id="detectedLayersList">
+              <li>Run Explain Repo to inspect target files</li>
             </ul>
           </div>
           <div class="subcard">
-            <h3>Status Telemetry</h3>
+            <h3>Analysis Telemetry</h3>
             <div class="kv" id="statusLine">Status: Idle</div>
             <div class="kv" id="tokenLine">Tokens: logged</div>
             <div class="kv" id="verifyLine">Verify: pending</div>
@@ -380,7 +378,7 @@
 
       <section class="panel" id="centerPanel">
         <div class="panel-head">
-          <span class="panel-title" id="centerTitle">Environment &amp; 5-Node LangGraph Pipeline</span>
+          <span class="panel-title" id="centerTitle">Project Architecture &amp; Analysis Flow</span>
           <div class="panel-actions">
             <button id="centerExpandBtn" class="mini" type="button">Expand</button>
             <button id="centerShrinkBtn" class="mini" type="button">Shrink</button>
@@ -389,79 +387,58 @@
         <div class="panel-body center-stack">
           <div class="top-row">
             <div class="subcard">
-              <h3>Environment (Python &ge; 3.13 | uv)</h3>
-              <div class="kv">Monorepo workspace (<code>src-layout</code>, <code>hatchling</code>)</div>
-              <div class="kv"><strong>packages/core/</strong>: config, Gemini factory, auth, token tracker</div>
-              <div class="kv"><strong>packages/explainer/</strong>: LangGraph agent, CLI, verifier</div>
+              <h3>Project Purpose</h3>
+              <div class="kv" id="projectPurposeText">Select a repository and click Explain Repo.</div>
             </div>
             <div class="subcard">
-              <h3>LLM Engine</h3>
-              <div class="kv">Gemini via <code>GEMINI_API_KEY</code></div>
-              <div class="kv">Model from <code>GEMINI_MODEL</code></div>
-              <div class="kv">Batched digests + file-hash cache</div>
+              <h3>Entrypoints &amp; Runtime</h3>
+              <div class="kv" id="entrypointsText">Detecting entrypoints, manifests, and modules...</div>
             </div>
             <div class="subcard">
-              <h3>CLI</h3>
-              <div class="mono-box">python -m explainer
---repo &lt;path&gt;
-[--out docs] [--dry-run]</div>
+              <h3>CLI Invocation</h3>
+              <div class="mono-box" id="cliSnippet">python -m explainer --repo &lt;target&gt;</div>
             </div>
           </div>
 
           <div class="pipeline-frame">
             <div class="pipeline-header">
-              <span>The 5-Node LangGraph Pipeline</span>
+              <span id="flowFrameTitle">Project Module &amp; Stage Flow</span>
               <span style="font-size:11px;color:var(--mint);font-family:var(--mono);">Click any box for deep flow</span>
             </div>
-            <div class="flow-track">
+            <div class="flow-track" id="flowTrack">
               <button class="node-box active" data-node="discover" type="button">
-                <div class="node-num">1. DISCOVER &rarr;</div>
-                <div class="node-sub">Deterministic Walk</div>
+                <div class="node-num">1. ENTRY &amp; FILES &rarr;</div>
+                <div class="node-sub" id="n-sub-discover">Repository Walk</div>
                 <div class="node-status" id="st-discover">Ready</div>
-                <ul class="node-bullets">
-                  <li>Classify layers</li>
-                  <li>Skip build/git dirs</li>
-                </ul>
+                <ul class="node-bullets" id="n-list-discover"><li>Scan files</li><li>Filter ignores</li></ul>
                 <span class="node-cta">Inspect deep flow</span>
               </button>
               <button class="node-box" data-node="profile" type="button">
-                <div class="node-num">2. PROFILE &rarr;</div>
-                <div class="node-sub">No LLM</div>
+                <div class="node-num">2. STRUCTURE &rarr;</div>
+                <div class="node-sub" id="n-sub-profile">Manifests &amp; Edges</div>
                 <div class="node-status" id="st-profile">Ready</div>
-                <ul class="node-bullets">
-                  <li>Parse <code>pom.xml</code></li>
-                  <li>Call edges &amp; DB</li>
-                </ul>
+                <ul class="node-bullets" id="n-list-profile"><li>Parse deps</li><li>Map calls</li></ul>
                 <span class="node-cta">Inspect deep flow</span>
               </button>
               <button class="node-box" data-node="summarize" type="button">
-                <div class="node-num">3. SUMMARIZE &rarr;</div>
-                <div class="node-sub">LLM Batches</div>
+                <div class="node-num">3. CORE LOGIC &rarr;</div>
+                <div class="node-sub" id="n-sub-summarize">Domain Modules</div>
                 <div class="node-status" id="st-summarize">Ready</div>
-                <ul class="node-bullets">
-                  <li>Compact digests</li>
-                  <li>Hash cache &amp; caps</li>
-                </ul>
+                <ul class="node-bullets" id="n-list-summarize"><li>Summarize units</li><li>Track gaps</li></ul>
                 <span class="node-cta">Inspect deep flow</span>
               </button>
               <button class="node-box" data-node="render" type="button">
-                <div class="node-num">4. RENDER &rarr;</div>
-                <div class="node-sub">Markdown &amp; Mermaid</div>
+                <div class="node-num">4. DATA &amp; I/O &rarr;</div>
+                <div class="node-sub" id="n-sub-render">APIs / UI / Docs</div>
                 <div class="node-status" id="st-render">Ready</div>
-                <ul class="node-bullets">
-                  <li>5 doc artifacts</li>
-                  <li>Sequence flows</li>
-                </ul>
+                <ul class="node-bullets" id="n-list-render"><li>Trace flows</li><li>Render specs</li></ul>
                 <span class="node-cta">Inspect deep flow</span>
               </button>
               <button class="node-box" data-node="verify" type="button">
                 <div class="node-num">5. VERIFY</div>
-                <div class="node-sub">Grounding Gate</div>
+                <div class="node-sub" id="n-sub-verify">Grounding Gate</div>
                 <div class="node-status" id="st-verify">Ready</div>
-                <ul class="node-bullets">
-                  <li>Verify symbols</li>
-                  <li>Flag gaps</li>
-                </ul>
+                <ul class="node-bullets" id="n-list-verify"><li>Check symbols</li><li>Flag gaps</li></ul>
                 <span class="node-cta">Inspect deep flow</span>
               </button>
             </div>
@@ -470,7 +447,7 @@
           <section class="deep-view" id="deepNodeView" aria-live="polite">
             <div class="deep-head">
               <div>
-                <div class="mono-box" style="display:inline-block;padding:4px 8px;" id="deepNodeBadge">NODE DEEP FLOW</div>
+                <div class="mono-box" style="display:inline-block;padding:4px 8px;" id="deepNodeBadge">STAGE DEEP FLOW</div>
                 <h3 style="margin:6px 0 0;font-size:16px;" id="deepNodeTitle"></h3>
               </div>
               <div style="display:flex;gap:8px;">
@@ -481,15 +458,15 @@
             <div class="mermaid-wrap"><pre class="mermaid" id="deepMermaidDiagram"></pre></div>
             <div class="deep-grid">
               <div class="subcard">
-                <h3>Inputs &amp; Preconditions</h3>
+                <h3>Files in This Block</h3>
                 <ul class="ul-clean" id="deepInputs"></ul>
               </div>
               <div class="subcard">
-                <h3>Internal Steps</h3>
+                <h3>Execution &amp; Data Steps</h3>
                 <ul class="ul-clean" id="deepSteps"></ul>
               </div>
               <div class="subcard">
-                <h3>Outputs &amp; Matched Files</h3>
+                <h3>Dependencies &amp; Gaps</h3>
                 <ul class="ul-clean" id="deepOutputs"></ul>
               </div>
             </div>
@@ -506,14 +483,14 @@
 
           <div class="viewer-grid">
             <div class="mermaid-wrap"><pre class="mermaid" id="mermaidDiagram"></pre></div>
-            <div class="md-box" id="docViewer">Run Explain Repo or Dry Run to inspect generated documentation.</div>
+            <div class="md-box" id="docViewer">Run Explain Repo or Dry Run to inspect the selected project.</div>
           </div>
         </div>
       </section>
 
       <aside class="panel" id="rightPanel">
         <div class="panel-head">
-          <span class="panel-title">Generated Docs &amp; Q&amp;A</span>
+          <span class="panel-title">Project Modules &amp; Q&amp;A</span>
           <div class="panel-actions">
             <button id="rightExpandBtn" class="mini" type="button">Expand</button>
             <button id="rightShrinkBtn" class="mini" type="button">Shrink</button>
@@ -522,51 +499,47 @@
         <div class="panel-body" style="display:grid;gap:10px;">
           <div class="doc-card active" data-tab="overview">
             <div class="doc-name">OVERVIEW.md</div>
-            <div class="doc-desc">Purpose, tech stack, running guide</div>
+            <div class="doc-desc">Target project summary &amp; stack</div>
           </div>
           <div class="doc-card" data-tab="architecture">
             <div class="doc-name">ARCHITECTURE.md</div>
-            <div class="doc-desc">Layers + Mermaid component diagram</div>
+            <div class="doc-desc">Modules &amp; dependency diagram</div>
           </div>
           <div class="doc-card" data-tab="flows">
             <div class="doc-name">FLOWS.md</div>
-            <div class="doc-desc">Mermaid sequenceDiagram per endpoint</div>
+            <div class="doc-desc">Runtime sequence flow</div>
           </div>
           <div class="doc-card" data-tab="code">
             <div class="doc-name">CODE_EXPLAINED.md</div>
-            <div class="doc-desc">Class-by-class, method-by-method</div>
+            <div class="doc-desc">Module-by-module breakdown</div>
           </div>
           <div class="doc-card" data-tab="glossary">
             <div class="doc-name">GLOSSARY.md</div>
-            <div class="doc-desc">Domain terms &amp; call-edge notes</div>
+            <div class="doc-desc">Terms found in target project</div>
           </div>
 
           <div class="subcard">
-            <h3>Components</h3>
+            <h3>Detected Modules</h3>
             <div id="componentsList" style="display:grid;gap:6px;"></div>
           </div>
 
           <div class="qa-box">
-            <input id="questionInput" type="text" placeholder="Ask about selected component..." />
+            <input id="questionInput" type="text" placeholder="Ask about selected project/module..." />
             <button id="askBtn" type="button">Ask Agent</button>
-            <div class="qa-out" id="answerBox">Select a component above and ask a question.</div>
+            <div class="qa-out" id="answerBox">Select a module above and ask a question.</div>
           </div>
         </div>
       </aside>
     </main>
 
     <section class="bottom-bar">
-      <div class="bottom-title">Efficiency Rules &amp; Quality Bar</div>
+      <div class="bottom-title">Verification &amp; Grounding Notes</div>
       <div class="bottom-cols">
-        <ul class="ul-clean">
-          <li>Hard token &amp; batch caps; max 2 retries then record in <code>gaps</code></li>
-          <li>Deterministic parsing first; file-hash summary cache</li>
-          <li>Single <code>prompts.py</code> with strict output format</li>
+        <ul class="ul-clean" id="gapsSummaryList">
+          <li>No ungrounded claims or gaps recorded yet.</li>
         </ul>
-        <ul class="ul-clean">
-          <li>Preflight repo &amp; LLM reachability checks with clear fixes</li>
-          <li>Type hints, small functions, zero hardcoded secrets</li>
-          <li>Test coverage gate (<code>pytest -q</code>) before merge</li>
+        <ul class="ul-clean" id="runSummaryList">
+          <li>Target-first mode: renders only the selected repository's stack, modules, and flows.</li>
         </ul>
       </div>
     </section>
