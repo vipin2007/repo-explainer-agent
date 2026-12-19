@@ -16,6 +16,7 @@ const state = {
   traceIndex: 0,
   activeSymbols: [],   // [{ kind, group, name, line, file, calls, code }]
   symbolFilter: "all",
+  explainSeq: 0,       // prevents stale async AI responses from overwriting newer selections
 };
 
 const el = (id) => document.getElementById(id);
@@ -77,6 +78,11 @@ function githubUrl(repoSpec, filePath, ref) {
   return `https://github.com/${gh}/blob/${encodeURIComponent(branch)}/${filePath}`;
 }
 
+function isUnavailableData(data) {
+  const src = String(data?.source || "").toLowerCase();
+  return src.startsWith("unavailable") || src.startsWith("error");
+}
+
 function syncNav() {
   const drilled = state.activeCompId !== null || state.activeFile !== null;
   el("backBtn").style.display = drilled ? "inline-block" : "none";
@@ -88,6 +94,11 @@ function setZoom(val) {
   state.zoom = Math.min(1.8, Math.max(0.75, Number(val.toFixed(2))));
   el("zoomBox").style.transform = `scale(${state.zoom})`;
   el("zoomLabel").textContent = `${Math.round(state.zoom * 100)}%`;
+}
+
+function scrollInspectorToTop() {
+  const body = el("inspectorBody");
+  if (body) body.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 function detectAppProfile(repo, data) {
@@ -240,26 +251,22 @@ function extractCodeSymbols(filePath, text) {
   const symbols = [];
   const fnNames = new Set();
 
-  // Pass 1: collect declared classes, endpoints, functions, methods
   lines.forEach((rawLine, idx) => {
     const line = rawLine.trim();
     const ln = idx + 1;
     if (!line || line.startsWith("//") || line.startsWith("#") || line.startsWith("*")) return;
 
-    // Endpoints / decorators / annotations
     if (/^@(Get|Post|Put|Delete|Patch|Request)Mapping|^@RestController|^@Service|^@Repository|^@(app|router)\.(get|post|put|delete|patch)/i.test(line)) {
       symbols.push({ kind: "endpoint", group: "cls", name: line.slice(0, 72), line: ln, file: filePath, calls: [], code: line });
       return;
     }
 
-    // Classes / Interfaces / Records
     const clsMatch = line.match(/^(?:export\s+)?(?:public\s+|private\s+|protected\s+)?(?:abstract\s+|final\s+)?(class|interface|record|enum)\s+([A-Za-z0-9_]+)/);
     if (clsMatch) {
       symbols.push({ kind: clsMatch[1], group: "cls", name: `${clsMatch[1]} ${clsMatch[2]}`, line: ln, file: filePath, calls: [], code: line });
       return;
     }
 
-    // Python functions / methods
     const pyFn = line.match(/^(?:async\s+)?def\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)/);
     if (pyFn) {
       fnNames.add(pyFn[1]);
@@ -267,7 +274,6 @@ function extractCodeSymbols(filePath, text) {
       return;
     }
 
-    // JS / TS functions
     const jsFn = line.match(/^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)/);
     if (jsFn) {
       fnNames.add(jsFn[1]);
@@ -275,7 +281,6 @@ function extractCodeSymbols(filePath, text) {
       return;
     }
 
-    // Java / C# / TS methods
     const javaFn = line.match(/^(?:public|private|protected)\s+(?:static\s+)?(?:final\s+)?[A-Za-z0-9_<>\[\],\s]+\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)\s*(?:throws\s+[A-Za-z0-9_,\s]+)?\{?/);
     if (javaFn && !["if", "for", "while", "switch", "catch"].includes(javaFn[1])) {
       fnNames.add(javaFn[1]);
@@ -283,21 +288,18 @@ function extractCodeSymbols(filePath, text) {
       return;
     }
 
-    // Conditions & Loops
     if (/^(if|elif|else\s+if|switch|try|catch|except|for|while)\b/.test(line)) {
       const kw = line.match(/^(if|elif|else\s+if|switch|try|catch|except|for|while)/)[1];
       symbols.push({ kind: kw, group: "cond", name: line.slice(0, 76), line: ln, file: filePath, calls: [], code: line });
       return;
     }
 
-    // Key return / throw / raise statements
     if (/^(return|throw|raise|await)\b/.test(line) && line.length > 8) {
       const kw = line.match(/^(return|throw|raise|await)/)[1];
       symbols.push({ kind: kw, group: "stmt", name: line.slice(0, 76), line: ln, file: filePath, calls: [], code: line });
     }
   });
 
-  // Pass 2: infer simple call connections inside functions/methods
   const fnSymbols = symbols.filter((s) => s.group === "fn");
   fnSymbols.forEach((fn, i) => {
     const startIdx = fn.line;
@@ -536,7 +538,6 @@ function buildTraceSteps(comp, symbols = []) {
   const repo = el("repoInput").value.trim();
   const appType = profileLabel(state.profile);
 
-  // Level 1: High-level component-by-component execution trace
   if (!comp) {
     return state.components.map((c, idx) => ({
       title: `${c.name} (${c.files.length} file(s))`,
@@ -547,7 +548,6 @@ function buildTraceSteps(comp, symbols = []) {
     }));
   }
 
-  // Level 3: File-level method / condition / statement execution trace
   if (state.activeFile) {
     if (symbols.length) {
       return symbols.slice(0, 14).map((s) => ({
@@ -564,7 +564,6 @@ function buildTraceSteps(comp, symbols = []) {
     }];
   }
 
-  // Level 2: Component-level trace (extracted functions/endpoints if fetched, else files)
   const keySymbols = symbols.filter((s) => s.group === "fn" || s.group === "cls").slice(0, 10);
   if (keySymbols.length) {
     return keySymbols.map((s) => ({
@@ -663,7 +662,7 @@ function renderSymbols() {
         <div class="symbol-sig">No parsed ${state.symbolFilter === "all" ? "symbols" : state.symbolFilter} loaded for this view yet.</div>
         <div class="symbol-meta">Click here or click "Explain with AI" to ask the agent to list functions, methods, conditions, and connections.</div>
       </li>`;
-    el("fallbackExplainSymbols")?.addEventListener("click", explainWithAi);
+    el("fallbackExplainSymbols")?.addEventListener("click", () => explainWithAi(true));
     return;
   }
 
@@ -728,21 +727,49 @@ function renderSourceCode(filePath, sourceObj) {
   });
 }
 
-/* ---------- AI Agent Calls ---------- */
+/* ---------- AI Agent Calls (rendered directly under Functioning & Step-by-Step Trace) ---------- */
 
-async function runAgentPrompt(scope, badgeLabel, promptText) {
+function buildInstantLocalDetail(comp) {
+  const appType = profileLabel(state.profile);
+  if (!comp) {
+    const flow = state.components.map((c) => `${c.name} (${c.files.length})`).join(" -> ");
+    return `${state.data?.overview || `${appType} repository overview.`}\n\nFlow: ${flow}`;
+  }
+  const fns = state.activeSymbols.filter((s) => s.group === "fn" || s.group === "cls").slice(0, 6);
+  const conds = state.activeSymbols.filter((s) => s.group === "cond").slice(0, 4);
+  const lines = [
+    state.activeFile ? `File: ${state.activeFile} (${comp.name})` : `Component: ${comp.name} (${comp.files.length} file(s))`,
+    `Role: ${comp.roleSummary}`,
+  ];
+  if (fns.length) {
+    lines.push("", "Key functions / endpoints:");
+    fns.forEach((f) => lines.push(`- ${f.name} (L${f.line})${f.calls.length ? ` -> ${f.calls.join(", ")}` : ""}`));
+  }
+  if (conds.length) {
+    lines.push("", "Key conditions / branches:");
+    conds.forEach((c) => lines.push(`- ${c.name} (L${c.line})`));
+  }
+  return lines.join("\n");
+}
+
+async function runAgentPrompt(scope, badgeLabel, promptText, { scrollTop = true, forceRefresh = false } = {}) {
   const repo = el("repoInput").value.trim();
   const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
   const comp = state.components.find((c) => c.id === state.activeCompId);
 
+  if (scrollTop) scrollInspectorToTop();
   el("aiContextBadge").textContent = badgeLabel.slice(0, 32);
-  const cached = state.cache[key]?.graph?.notes?.[scope];
+
+  const cached = !forceRefresh ? state.cache[key]?.graph?.notes?.[scope] : null;
   if (cached) {
     el("aiOutput").textContent = cached;
     return;
   }
 
-  el("aiOutput").textContent = `Asking agent about ${badgeLabel}...`;
+  const seq = ++state.explainSeq;
+  const fallbackPreview = buildInstantLocalDetail(comp);
+  el("aiOutput").textContent = `${fallbackPreview}\n\nLoading AI explanation for ${badgeLabel}...`;
+
   try {
     const res = await fetch("/api/ask", {
       method: "POST",
@@ -750,11 +777,13 @@ async function runAgentPrompt(scope, badgeLabel, promptText) {
       body: JSON.stringify({ repo, component: comp?.name || null, question: promptText }),
     });
     const data = await res.json();
+    if (seq !== state.explainSeq) return; // ignore stale response after user navigated away
     const answer = data.answer || JSON.stringify(data, null, 2);
     el("aiOutput").textContent = answer;
     recordGraphNote(key, scope, answer);
   } catch (err) {
-    el("aiOutput").textContent = `Error: ${err.message}`;
+    if (seq !== state.explainSeq) return;
+    el("aiOutput").textContent = `${fallbackPreview}\n\n[Agent unavailable: ${err.message}]`;
   }
 }
 
@@ -768,10 +797,10 @@ function askAgentAboutItem(sym) {
     `${sym.kind}: \`${sym.code}\`\n` +
     `Explain clearly: (1) what is the exact use of this ${sym.kind}/statement, (2) what inputs or conditions trigger it, ` +
     `(3) what functions/methods or components it connects to, and (4) what happens if it fails or changes.`;
-  runAgentPrompt(scope, label, prompt);
+  runAgentPrompt(scope, label, prompt, { scrollTop: true });
 }
 
-async function explainWithAi() {
+async function explainWithAi(forceRefresh = false, { scrollTop = true } = {}) {
   const repo = el("repoInput").value.trim();
   const appType = profileLabel(state.profile);
   const comp = state.components.find((c) => c.id === state.activeCompId);
@@ -784,7 +813,7 @@ async function explainWithAi() {
       ? `Explain how the \`${comp.name}\` component works in this ${appType} app (${repo}): describe the end-to-end flow, key functions/methods/instructions across its files, and how they connect.`
       : `Explain the end-to-end functioning and architecture flow of this ${appType} app (${repo}): walk through each component, its main entrypoints/methods, and how data flows between them.`;
 
-  await runAgentPrompt(scope, label, prompt);
+  await runAgentPrompt(scope, label, prompt, { scrollTop, forceRefresh });
 }
 
 async function askQuestion() {
@@ -797,7 +826,7 @@ async function askQuestion() {
     : comp
       ? `Regarding component \`${comp.name}\`: `
       : "";
-  await runAgentPrompt(scope, "custom Q&A", `${contextPrefix}${q}`);
+  await runAgentPrompt(scope, "custom Q&A", `${contextPrefix}${q}`, { scrollTop: true });
 }
 
 /* ---------- Inspector & Canvas Rendering ---------- */
@@ -879,9 +908,9 @@ function renderInspector(activeDef) {
     el("inspectorScope").textContent = appType;
     el("prevNodeBtn").disabled = true;
     el("nextNodeBtn").disabled = true;
-    el("summaryText").textContent = notes.overview || state.data?.overview || "End-to-end repository flow.";
+    el("summaryText").textContent = `${appType} · ${state.components.length} component(s)`;
     el("aiContextBadge").textContent = "overview";
-    el("aiOutput").textContent = notes.overview || `Click "Explain with AI", step through the trace, or click any function/statement to inspect it.`;
+    el("aiOutput").textContent = notes.overview || buildInstantLocalDetail(null);
     return;
   }
 
@@ -893,7 +922,7 @@ function renderInspector(activeDef) {
     el("summaryText").textContent = `${state.activeFile} — ${comp.roleSummary}`;
     const scope = `file:${state.activeFile}`;
     el("aiContextBadge").textContent = state.activeFile.split("/").pop();
-    el("aiOutput").textContent = notes[scope] || `Click any function, condition, or code line below to ask the agent what it does.`;
+    el("aiOutput").textContent = notes[scope] || buildInstantLocalDetail(comp);
     return;
   }
 
@@ -904,7 +933,7 @@ function renderInspector(activeDef) {
   el("summaryText").textContent = comp.roleSummary;
   const scope = `component:${comp.name}`;
   el("aiContextBadge").textContent = comp.name;
-  el("aiOutput").textContent = notes[scope] || `Click "Explain with AI" or click any function/method/condition below to ask the agent.`;
+  el("aiOutput").textContent = notes[scope] || buildInstantLocalDetail(comp);
 }
 
 async function renderCanvasForActiveState() {
@@ -936,6 +965,11 @@ async function renderCanvasForActiveState() {
   renderInspector(activeDef);
   renderTrace();
   renderSymbols();
+
+  // Auto-populate detailed explanation right under "Functioning & Step-by-Step Trace" when a component or file is selected
+  if (comp && !isUnavailableData(state.data)) {
+    explainWithAi(false, { scrollTop: false });
+  }
 }
 
 async function navigate(compId, file = null, push = true) {
@@ -962,18 +996,24 @@ async function applyExplainedData(data, key, fromCache = false) {
 
   const existing = state.cache[key]?.graph || null;
   const graph = buildCodeGraph(repo, state.components, data, state.profile, existing);
-  state.cache[key] = {
-    key,
-    repo,
-    profile: state.profile,
-    ref: el("refInput").value.trim(),
-    layer: el("layerSelect").value || "",
-    savedAt: new Date().toISOString(),
-    data,
-    graph,
-  };
-  saveCache();
-  refreshCachedDropdown(key);
+
+  // Do not pollute localStorage cache with failed/404 fallback lookups
+  if (!isUnavailableData(data)) {
+    state.cache[key] = {
+      key,
+      repo,
+      profile: state.profile,
+      ref: el("refInput").value.trim(),
+      layer: el("layerSelect").value || "",
+      savedAt: new Date().toISOString(),
+      data,
+      graph,
+    };
+    saveCache();
+    refreshCachedDropdown(key);
+  } else {
+    refreshCachedDropdown("");
+  }
 
   await renderCanvasForActiveState();
   el("statusText").textContent = `${fromCache ? "cache hit" : data.source || "ok"} · ${profileLabel(state.profile)}`;
@@ -1074,6 +1114,7 @@ el("graphBtn").addEventListener("click", () => {
   const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
   const entry = state.cache[key];
   if (!entry?.graph) return;
+  scrollInspectorToTop();
   el("aiContextBadge").textContent = "code graph";
   el("aiOutput").textContent = JSON.stringify({
     repo: entry.repo,
@@ -1086,11 +1127,12 @@ el("graphBtn").addEventListener("click", () => {
 });
 
 el("mermaidBtn").addEventListener("click", () => {
+  scrollInspectorToTop();
   el("aiContextBadge").textContent = "mermaid";
   el("aiOutput").textContent = el("codeSnippet").textContent || state.mermaidCode;
 });
 
-el("explainAiBtn").addEventListener("click", explainWithAi);
+el("explainAiBtn").addEventListener("click", () => explainWithAi(true, { scrollTop: true }));
 el("askBtn").addEventListener("click", askQuestion);
 
 el("tracePrevBtn").addEventListener("click", () => {

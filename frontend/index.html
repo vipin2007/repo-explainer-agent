@@ -246,6 +246,39 @@
       white-space: pre-wrap;
     }
 
+    /* Inline detail & explanation right under Functioning & Step-by-Step Trace */
+    .detail-box {
+      display: grid;
+      gap: 8px;
+      background: #081221;
+      border: 1px solid rgba(56, 189, 248, 0.30);
+      border-radius: 9px;
+      padding: 10px 11px;
+    }
+    .detail-meta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+    }
+    .ai-box {
+      margin: 0;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.55;
+      color: #dbeafe;
+      background: rgba(6, 11, 20, 0.72);
+      border: 1px solid rgba(56, 189, 248, 0.18);
+      border-radius: 7px;
+      padding: 9px 10px;
+      max-height: 250px;
+      overflow: auto;
+      white-space: pre-wrap;
+    }
+    .qa { display: flex; gap: 8px; }
+    .qa input { flex: 1; font-family: var(--mono); background: var(--bg); }
+
     /* Step-by-step trace */
     .trace-controls {
       display: flex;
@@ -428,22 +461,6 @@
       overflow: auto;
       white-space: pre-wrap;
     }
-    .qa { display: flex; gap: 8px; }
-    .qa input { flex: 1; font-family: var(--mono); background: var(--bg); }
-    .ai-box {
-      margin: 0;
-      font-family: var(--mono);
-      font-size: 12px;
-      line-height: 1.55;
-      color: #dbeafe;
-      background: #081221;
-      border: 1px solid rgba(56, 189, 248, 0.28);
-      border-radius: 8px;
-      padding: 10px;
-      max-height: 240px;
-      overflow: auto;
-      white-space: pre-wrap;
-    }
     details summary {
       cursor: pointer;
       font-size: 11px;
@@ -526,7 +543,7 @@
           </div>
         </div>
 
-        <div class="inspector-body">
+        <div class="inspector-body" id="inspectorBody">
           <div class="section-box">
             <div class="section-head">
               <h3>Functioning &amp; Step-by-Step Trace</h3>
@@ -537,7 +554,19 @@
                 <button id="traceExplainBtn" class="chip-btn" type="button" disabled>Explain Step</button>
               </div>
             </div>
-            <p class="prose" id="summaryText">Loading repository architecture...</p>
+
+            <div class="detail-box">
+              <div class="detail-meta">
+                <span class="prose" id="summaryText" style="font-size:12.5px;color:#cbd5e1;">Loading repository architecture...</span>
+                <span class="badge" id="aiContextBadge">ready</span>
+              </div>
+              <pre class="ai-box" id="aiOutput">Select any component, trace a step, or click a function/condition below to see its detailed explanation right here.</pre>
+              <div class="qa">
+                <input id="questionInput" type="text" placeholder="Ask about this selected component, method, or condition..." />
+                <button id="askBtn" class="chip-btn primary" type="button">Ask</button>
+              </div>
+            </div>
+
             <ol class="trace-list" id="traceList"></ol>
           </div>
 
@@ -554,18 +583,6 @@
               <button class="chip-btn" type="button" data-filter="stmt">Returns / Calls</button>
             </div>
             <ul class="symbol-list" id="symbolList"></ul>
-          </div>
-
-          <div class="section-box">
-            <div class="section-head">
-              <h3>AI Agent Explanation &amp; Q&amp;A</h3>
-              <span class="badge" id="aiContextBadge">ready</span>
-            </div>
-            <div class="qa">
-              <input id="questionInput" type="text" placeholder="Ask about any method, condition, statement, or flow..." />
-              <button id="askBtn" class="chip-btn primary" type="button">Ask</button>
-            </div>
-            <pre class="ai-box" id="aiOutput">Click "Explain with AI", trace a step, or click any function/condition/statement above to ask the agent.</pre>
           </div>
 
           <div class="section-box" id="sourceBox" style="display:none;">
