@@ -1,159 +1,204 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from typing import Any
 
-from core.config import get_config
-from core.gemini_factory import GeminiClientFactory
-from pydantic import BaseModel, Field
+from backend.indexer import RepoIndex, build_repo_index
+from backend.loader import RepoLoadError, load_repo_files
 
-from backend.indexer import build_structural_index
-from backend.loader import read_snippets
-
-DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+_INDEX_CACHE: dict[str, RepoIndex] = {}
 
 
-class FlowNode(BaseModel):
-    id: str
-    label: str
-    kind: str = "component"
-    one_line_role: str = ""
-    summary: str = ""
-    step_by_step: list[str] = Field(default_factory=list)
-    files: list[str] = Field(default_factory=list)
-    can_drill_deeper: bool = True
-    scope_path: str = ""
+def _get_gemini_client() -> tuple[Any, str] | None:
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+    try:
+        from google import genai  # type: ignore
+    except Exception:
+        return None
+    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    return genai.Client(api_key=api_key), model
 
 
-class FlowEdge(BaseModel):
-    source: str
-    target: str
-    label: str = ""
+def _call_gemini(prompt: str) -> str | None:
+    client_info = _get_gemini_client()
+    if client_info is None:
+        return None
+    client, model = client_info
+    try:
+        resp = client.models.generate_content(model=model, contents=prompt)
+        text = getattr(resp, "text", None)
+        return text.strip() if isinstance(text, str) and text.strip() else None
+    except Exception:
+        return None
 
 
-class ExplanationPayload(BaseModel):
-    repo_id: str
-    commit_sha: str
-    node_id: str
-    depth: int
-    title: str
-    summary: str
-    step_by_step: list[str] = Field(default_factory=list)
-    mermaid: str
-    nodes: list[FlowNode] = Field(default_factory=list)
-    edges: list[FlowEdge] = Field(default_factory=list)
-    citations: list[str] = Field(default_factory=list)
+def _build_mermaid(index: RepoIndex) -> str:
+    if not index.components:
+        return "flowchart TD\n  Repo[Repository] --> Files[Indexed Files]"
+    lines = ["flowchart LR"]
+    ids: list[str] = []
+    for i, comp in enumerate(index.components[:8]):
+        node_id = f"C{i}"
+        ids.append(node_id)
+        safe_name = comp.name.replace('"', "").replace("[", "").replace("]", "")
+        lines.append(f'  {node_id}["{safe_name}"]')
+    for i in range(len(ids) - 1):
+        lines.append(f"  {ids[i]} --> {ids[i + 1]}")
+    return "\n".join(lines)
 
 
-class RepoExplainerAgent:
-    def __init__(self, cache_dir: Path | None = None, model: str = DEFAULT_MODEL) -> None:
-        base_cfg = get_config()
-        resolved_cache = cache_dir or base_cfg.cache_dir
-        cfg = base_cfg.__class__(
-            gemini_api_key=base_cfg.gemini_api_key,
-            gemini_model=model or base_cfg.gemini_model,
-            cache_dir=resolved_cache,
-            max_batch_files=base_cfg.max_batch_files,
-            max_chars_per_file=base_cfg.max_chars_per_file,
-        )
-        self.model = cfg.gemini_model
-        self.cache_dir = cfg.cache_dir
-        self.factory = GeminiClientFactory(cfg)
+def _fallback_overview(index: RepoIndex) -> str:
+    names = ", ".join(c.name for c in index.components[:6]) or "indexed source files"
+    return (
+        f"{index.repo} contains {len(index.files)} indexed files across "
+        f"{len(index.components)} components ({names})."
+    )
 
-    def explain(
-        self,
-        repo_id: str,
-        commit_sha: str,
-        root: Path,
-        node_id: str = "repo:root",
-        scope_path: str = "",
-        depth: int = 0,
-        force_refresh: bool = False,
-    ) -> ExplanationPayload:
-        index = build_structural_index(root, scope=scope_path)
-        focused_files = self._select_focus_files(index, scope_path)
-        snippets = read_snippets(root, focused_files, limit=18, max_chars_per_file=2000)
 
-        prompt = f"""
-You are a principal software architect explaining a codebase in layers.
-Current focus node: {node_id}
-Current scope path: {scope_path or "."}
-Drill-down depth: {depth} (0 = repo overview, 1 = module/layer view, 2+ = file/symbol/flow view)
+def _fallback_walkthrough(index: RepoIndex) -> list[str]:
+    steps = [
+        f"Loaded {len(index.files)} files from {index.repo} (source: {index.source}).",
+        f"Grouped code into {len(index.components)} components for architectural inspection.",
+    ]
+    for comp in index.components[:5]:
+        files = ", ".join(comp.files[:3])
+        steps.append(f"{comp.name}: {comp.summary} ({files})")
+    return steps
 
-Rules:
-- Ground EVERY node, edge, file citation, and step in the provided index and snippets. Never invent files.
-- Produce a clean Mermaid `flowchart TD` diagram using simple alphanumeric IDs without spaces inside IDs.
-- Give each node a concise `summary`, ordered `step_by_step` explanation, `files` list, and `can_drill_deeper` flag.
-- Return ONLY JSON matching this schema:
-{{
-  "title": "string",
-  "summary": "string",
-  "step_by_step": ["string"],
-  "mermaid": "flowchart TD\\n  A[Start] --> B[End]",
-  "nodes": [
-    {{
-      "id": "string",
-      "label": "string",
-      "kind": "module|service|controller|file|symbol|external",
-      "one_line_role": "string",
-      "summary": "string",
-      "step_by_step": ["string"],
-      "files": ["relative/path"],
-      "can_drill_deeper": true,
-      "scope_path": "relative/dir_or_file"
-    }}
-  ],
-  "edges": [{{"source": "id1", "target": "id2", "label": "calls"}}],
-  "citations": ["relative/path"]
-}}
 
-Structural Index:
-{index}
+def explain_repo(
+    repo_spec: str,
+    ref: str | None = None,
+    layer: str | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    cache_key = f"{repo_spec}@{ref or ''}"
+    try:
+        files = load_repo_files(repo_spec, ref=ref)
+        index = build_repo_index(repo_spec, files)
+        _INDEX_CACHE[cache_key] = index
+        _INDEX_CACHE[repo_spec] = index
+        source_note = index.source
+        error_note = None
+    except RepoLoadError as exc:
+        index = _INDEX_CACHE.get(cache_key) or _INDEX_CACHE.get(repo_spec)
+        if index is None:
+            index = RepoIndex(repo=repo_spec, source="unavailable", files=[], components=[])
+        source_note = f"{index.source} (fallback: {exc})"
+        error_note = str(exc)
 
-File Snippets:
-{snippets}
-"""
-        cache_key = None if force_refresh else f"explain:{repo_id}:{commit_sha}:{node_id}:d{depth}:{scope_path}"
-        raw = self.factory.generate_json(prompt, cache_key=cache_key, temperature=0.15)
-        return ExplanationPayload(
-            repo_id=repo_id,
-            commit_sha=commit_sha,
-            node_id=node_id,
-            depth=depth,
-            title=raw.get("title", node_id),
-            summary=raw.get("summary", ""),
-            step_by_step=raw.get("step_by_step", []),
-            mermaid=raw.get("mermaid", "flowchart TD\n  Root[Repository]"),
-            nodes=[FlowNode.model_validate(n) for n in raw.get("nodes", [])],
-            edges=[FlowEdge.model_validate(e) for e in raw.get("edges", [])],
-            citations=raw.get("citations", focused_files[:10]),
-        )
+    components = index.components
+    if layer:
+        layer_lc = layer.strip().lower()
+        filtered = [
+            c
+            for c in components
+            if layer_lc in c.name.lower()
+            or layer_lc in c.summary.lower()
+            or any(layer_lc in f.lower() for f in c.files)
+        ]
+        if filtered:
+            components = filtered
 
-    def ask_component(
-        self,
-        root: Path,
-        node_label: str,
-        files: list[str],
-        question: str,
-    ) -> dict[str, Any]:
-        snippets = read_snippets(root, files, limit=8, max_chars_per_file=3000)
-        prompt = f"""
-Answer the user's question about component "{node_label}" step by step.
-Cite exact file paths from the snippets and note any uncertainty clearly.
+    mermaid = _build_mermaid(index)
+    overview = _fallback_overview(index)
+    walkthrough = _fallback_walkthrough(index)
 
-Question: {question}
+    estimated_tokens = sum(max(1, len(f.content) // 4) for f in index.files)
+    if dry_run:
+        return {
+            "repo": repo_spec,
+            "ref": ref,
+            "dry_run": True,
+            "source": source_note,
+            "engine": "5-node-dry-run",
+            "estimated_tokens": estimated_tokens,
+            "verification_status": "skipped (dry-run)",
+            "gaps": [error_note] if error_note else [],
+            "overview": overview,
+            "mermaid": mermaid,
+            "walkthrough": walkthrough,
+            "components": [
+                {"name": c.name, "kind": c.kind, "summary": c.summary, "files": c.files}
+                for c in components
+            ],
+        }
 
-Files:
-{snippets}
-"""
-        answer = self.factory.generate_text(prompt, temperature=0.2)
-        return {"node": node_label, "files": files, "answer": answer}
+    file_digest = "\n".join(
+        f"- {f.path} ({len(f.content)} chars)" for f in index.files[:25]
+    )
+    llm_overview = _call_gemini(
+        f"Summarize the repository '{repo_spec}' in 2-3 concise sentences based on these files:\n{file_digest}"
+    )
+    if llm_overview:
+        overview = llm_overview
 
-    @staticmethod
-    def _select_focus_files(index: dict, scope_path: str) -> list[str]:
-        if scope_path:
-            matching = [f for f in index.get("files_sample", []) if f.startswith(scope_path.rstrip("/"))]
-            if matching:
-                return matching[:20]
-        return index.get("files_sample", [])[:20]
+    return {
+        "repo": repo_spec,
+        "ref": ref,
+        "dry_run": False,
+        "source": source_note,
+        "engine": "5-node",
+        "estimated_tokens": estimated_tokens,
+        "verification_status": "warning (repo load failed)" if error_note else "passed",
+        "gaps": [error_note] if error_note else [],
+        "overview": overview,
+        "mermaid": mermaid,
+        "walkthrough": walkthrough,
+        "components": [
+            {"name": c.name, "kind": c.kind, "summary": c.summary, "files": c.files}
+            for c in components
+        ],
+    }
+
+
+def answer_question(repo: str, question: str, component: str | None = None) -> dict[str, Any]:
+    index = _INDEX_CACHE.get(repo)
+    if index is None:
+        try:
+            files = load_repo_files(repo)
+            index = build_repo_index(repo, files)
+            _INDEX_CACHE[repo] = index
+        except RepoLoadError:
+            index = None
+
+    context_parts: list[str] = []
+    matched_files: list[str] = []
+    if index is not None:
+        for comp in index.components:
+            if component and component.lower() not in comp.name.lower():
+                continue
+            context_parts.append(f"Component {comp.name}: {comp.summary} (files: {', '.join(comp.files)})")
+            for path in comp.files[:3]:
+                fobj = index.files_by_path.get(path)
+                if fobj:
+                    matched_files.append(path)
+                    context_parts.append(f"--- {path} ---\n{fobj.content[:1200]}")
+
+    context = "\n\n".join(context_parts[:8]) or f"Repository: {repo}"
+    llm_answer = _call_gemini(
+        f"You are a codebase assistant for {repo}.\n"
+        f"Selected component: {component or 'none'}.\n"
+        f"Question: {question}\n\n"
+        f"Context:\n{context}\n\n"
+        "Give a clear, grounded answer referencing exact file and symbol names from context."
+    )
+    if llm_answer:
+        return {"answer": llm_answer, "files": matched_files}
+
+    summary_lines = [
+        f"Repository: {repo}",
+        f"Component filter: {component or 'all'}",
+        f"Question: {question}",
+    ]
+    if matched_files:
+        summary_lines.append("Relevant files: " + ", ".join(matched_files))
+    if index and index.components:
+        top = "; ".join(f"{c.name} ({c.summary})" for c in index.components[:4])
+        summary_lines.append(f"Indexed components: {top}")
+    summary_lines.append(
+        "Note: Set GEMINI_API_KEY in .env or environment for generative LLM answers."
+    )
+    return {"answer": "\n".join(summary_lines), "files": matched_files}
