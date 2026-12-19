@@ -1,15 +1,16 @@
 const state = {
   data: null,
   stages: [],
-  activeStageId: null, // null = main flow; string = dug-down flow
-  layoutMode: "split", // split | left-full | right-full
-  history: [{ stageId: null }],
+  activeNodeId: null, // null = full repo diagram; stage id = dug-down flow
+  mermaidSource: "",
+  zoom: 1,
+  history: [{ nodeId: null }],
   historyIndex: 0,
 };
 
 const el = (id) => document.getElementById(id);
 
-function clean(text, max = 28) {
+function sanitize(text, max = 28) {
   return String(text || "")
     .replace(/["\[\]()]/g, "")
     .replace(/\s+/g, " ")
@@ -18,61 +19,57 @@ function clean(text, max = 28) {
 }
 
 function syncNav() {
-  const inSubflow = state.activeStageId !== null;
-  el("backBtn").style.display = inSubflow ? "inline-block" : "none";
-  el("homeBtn").style.display = inSubflow ? "inline-block" : "none";
+  const drilled = state.activeNodeId !== null;
+  el("backBtn").style.display = drilled ? "inline-block" : "none";
+  el("homeBtn").style.display = drilled ? "inline-block" : "none";
   el("backBtn").disabled = state.historyIndex <= 0;
 }
 
-function applyLayout() {
-  const grid = el("layoutGrid");
-  grid.classList.remove("left-full", "right-full");
-  if (state.layoutMode === "left-full") grid.classList.add("left-full");
-  if (state.layoutMode === "right-full") grid.classList.add("right-full");
+function setZoom(val) {
+  state.zoom = Math.min(1.8, Math.max(0.6, Number(val.toFixed(2))));
+  el("zoomWrap").style.transform = `scale(${state.zoom})`;
+  el("zoomLabel").textContent = `${Math.round(state.zoom * 100)}%`;
 }
 
 function buildStages(data) {
   const comps = data?.components || [];
-  const repo = data?.repo || "project";
+  const repo = data?.repo || "repository";
   const buckets = [
-    { id: "s0", name: "Entry", files: [], roles: [] },
-    { id: "s1", name: "Routing", files: [], roles: [] },
-    { id: "s2", name: "Logic", files: [], roles: [] },
-    { id: "s3", name: "Data / I/O", files: [], roles: [] },
-    { id: "s4", name: "Tests / Config", files: [], roles: [] },
+    { id: "n0", name: "Entrypoint", files: [], roles: [] },
+    { id: "n1", name: "Routing / API", files: [], roles: [] },
+    { id: "n2", name: "Core Logic", files: [], roles: [] },
+    { id: "n3", name: "Data / Storage", files: [], roles: [] },
+    { id: "n4", name: "Tests / Config", files: [], roles: [] },
   ];
 
   for (const c of comps) {
     const k = `${c.name} ${c.kind || ""}`.toLowerCase();
-    let i = 2;
-    if (/(api|route|ui|web|cli|app|entry)/.test(k)) i = 0;
-    else if (/(controller|handler|graph|agent|middleware)/.test(k)) i = 1;
-    else if (/(service|domain|core|engine|logic)/.test(k)) i = 2;
-    else if (/(repo|repository|db|store|loader|client|sql|entity|dto)/.test(k)) i = 3;
-    else if (/(test|spec|build|config|yml|yaml)/.test(k)) i = 4;
-    buckets[i].files.push(...(c.files || []));
-    buckets[i].roles.push(c.name);
+    let idx = 2;
+    if (/(api|route|ui|web|cli|app|entry)/.test(k)) idx = 0;
+    else if (/(controller|handler|graph|agent|middleware)/.test(k)) idx = 1;
+    else if (/(service|domain|core|engine|logic)/.test(k)) idx = 2;
+    else if (/(repo|repository|db|store|loader|client|sql|entity|dto)/.test(k)) idx = 3;
+    else if (/(test|spec|build|config|yml|yaml)/.test(k)) idx = 4;
+    buckets[idx].files.push(...(c.files || []));
+    buckets[idx].roles.push(c.name);
   }
 
   const allFiles = comps.flatMap((c) => c.files || []);
   if (allFiles.length && buckets.every((b) => b.files.length === 0)) {
-    const size = Math.max(1, Math.ceil(allFiles.length / 5));
-    buckets.forEach((b, i) => { b.files = allFiles.slice(i * size, (i + 1) * size); });
+    const step = Math.max(1, Math.ceil(allFiles.length / 5));
+    buckets.forEach((b, i) => { b.files = allFiles.slice(i * step, (i + 1) * step); });
   }
 
   return buckets.map((b, i) => {
     const prev = i > 0 ? buckets[i - 1] : null;
     const next = i < buckets.length - 1 ? buckets[i + 1] : null;
     const lines = ["flowchart LR"];
-    lines.push(
-      prev
-        ? `  P["${clean(prev.name)}"] --> C["${clean(b.name)} (${b.files.length})"]`
-        : `  R["${clean(repo)}"] --> C["${clean(b.name)} (${b.files.length})"]`
-    );
-    b.files.slice(0, 4).forEach((fp, j) => {
-      lines.push(`  C --> F${j}["${clean(fp.split("/").slice(-2).join("/"))}"]`);
+    if (prev) lines.push(`  UP["${sanitize(prev.name)}"] --> CUR["${sanitize(b.name)}"]`);
+    else lines.push(`  REPO["${sanitize(repo)}"] --> CUR["${sanitize(b.name)}"]`);
+    b.files.slice(0, 5).forEach((fp, j) => {
+      lines.push(`  CUR --> F${j}["${sanitize(fp.split("/").slice(-2).join("/"))}"]`);
     });
-    if (next) lines.push(`  C --> N["${clean(next.name)}"]`);
+    if (next) lines.push(`  CUR --> DN["${sanitize(next.name)}"]`);
     return {
       ...b,
       index: i,
@@ -83,107 +80,89 @@ function buildStages(data) {
   });
 }
 
-async function renderMermaid(id, def) {
-  const box = el(id);
+async function renderMermaid(targetId, definition) {
+  const box = el(targetId);
   if (!box) return;
   box.removeAttribute("data-processed");
-  box.textContent = def;
+  box.textContent = definition;
   if (window.__mermaid) {
     try {
-      const { svg } = await window.__mermaid.render(`${id}-${Date.now()}`, def);
+      const { svg } = await window.__mermaid.render(`${targetId}-${Date.now()}`, definition);
       box.innerHTML = svg;
     } catch {
-      box.textContent = def;
+      box.textContent = definition;
     }
   }
 }
 
-function renderTree(data) {
-  const comps = data?.components || [];
-  const ul = el("treeList");
-  const items = comps.flatMap((c) => c.files || []).slice(0, 40);
-  ul.innerHTML = items.length ? items.map((f) => `<li>${f}</li>`).join("") : "<li>No files indexed.</li>";
-}
-
-function renderFlowButtons() {
-  const wrap = el("flowButtons");
-  wrap.innerHTML = "";
-  state.stages.forEach((st, i) => {
+function renderStageStrip() {
+  const strip = el("stageStrip");
+  strip.innerHTML = "";
+  state.stages.forEach((st) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "flow-node" + (state.activeStageId === st.id ? " active" : "");
+    btn.className = "stage-chip" + (state.activeNodeId === st.id ? " active" : "");
     btn.textContent = `${st.name} (${st.files.length})`;
-    btn.addEventListener("click", () => digIntoStage(st.id, true));
-    wrap.appendChild(btn);
-    if (i < state.stages.length - 1) {
-      const arr = document.createElement("span");
-      arr.className = "arrow";
-      arr.textContent = "->";
-      wrap.appendChild(arr);
-    }
+    btn.addEventListener("click", () => digIntoNode(st.id, true));
+    strip.appendChild(btn);
   });
 }
 
-async function renderSubflow() {
-  const box = el("subflowBox");
-  const st = state.stages.find((s) => s.id === state.activeStageId);
+async function renderDrill() {
+  const drawer = el("drillDrawer");
+  const st = state.stages.find((s) => s.id === state.activeNodeId);
   if (!st) {
-    box.classList.remove("open");
+    drawer.classList.remove("open");
     return;
   }
-  box.classList.add("open");
-  el("subflowTitle").textContent = `${st.name} — connected flow`;
-  el("prevFlowBtn").disabled = !st.prevId;
-  el("nextFlowBtn").disabled = !st.nextId;
-  el("subFiles").innerHTML = st.files.length
-    ? st.files.slice(0, 15).map((f) => `<li>${f}</li>`).join("")
-    : "<li>No files in this stage.</li>";
-  await renderMermaid("subMermaid", st.mermaid);
-  el("explainBox").textContent =
-    `Stage: ${st.name}\n` +
-    `Files: ${st.files.length}\n` +
-    `Roles: ${st.roles.join(", ") || "general"}\n` +
-    `Upstream: ${st.prevId ? state.stages[st.index - 1].name : "Entry"}\n` +
-    `Downstream: ${st.nextId ? state.stages[st.index + 1].name : "End"}`;
+  drawer.classList.add("open");
+  el("drillTitle").textContent = `${st.name} — ${st.files.length} file(s)`;
+  el("prevNodeBtn").disabled = !st.prevId;
+  el("nextNodeBtn").disabled = !st.nextId;
+  el("drillFiles").innerHTML = st.files.length
+    ? st.files.slice(0, 25).map((f) => `<li>${f}</li>`).join("")
+    : "<li>No files in this node.</li>";
+  await renderMermaid("drillMermaid", st.mermaid);
 }
 
-async function digIntoStage(stageId, push = true) {
-  state.activeStageId = stageId;
+async function digIntoNode(nodeId, push = true) {
+  state.activeNodeId = nodeId;
   if (push) {
     const prev = state.history[state.historyIndex];
-    if (!prev || prev.stageId !== stageId) {
+    if (!prev || prev.nodeId !== nodeId) {
       state.history = state.history.slice(0, state.historyIndex + 1);
-      state.history.push({ stageId });
+      state.history.push({ nodeId });
       state.historyIndex = state.history.length - 1;
     }
   }
   syncNav();
-  renderFlowButtons();
-  await renderSubflow();
+  renderStageStrip();
+  await renderDrill();
 }
 
 async function goMain(push = true) {
-  state.activeStageId = null;
+  state.activeNodeId = null;
   if (push) {
     const prev = state.history[state.historyIndex];
-    if (!prev || prev.stageId !== null) {
+    if (!prev || prev.nodeId !== null) {
       state.history = state.history.slice(0, state.historyIndex + 1);
-      state.history.push({ stageId: null });
+      state.history.push({ nodeId: null });
       state.historyIndex = state.history.length - 1;
     }
   }
   syncNav();
-  renderFlowButtons();
-  el("subflowBox").classList.remove("open");
-  if (state.data) el("explainBox").textContent = state.data.overview || "No overview.";
+  renderStageStrip();
+  await renderDrill();
 }
 
-async function runExplain(dryRun = false) {
+async function generateDiagram(dryRun = false) {
   const repo = el("repoInput").value.trim();
   const ref = el("refInput").value.trim();
   const layer = el("layerSelect").value || undefined;
   if (!repo) return;
-  el("metaLine").textContent = dryRun ? "Dry-running..." : "Loading...";
+
+  el("diagramTitle").textContent = repo;
+  el("statusText").textContent = dryRun ? "dry-running..." : "generating...";
   try {
     const res = await fetch("/api/explain", {
       method: "POST",
@@ -193,30 +172,32 @@ async function runExplain(dryRun = false) {
     const data = await res.json();
     state.data = data;
     state.stages = buildStages(data);
-    el("flowTitle").textContent = `${repo} — Flow`;
-    el("metaLine").textContent = `source: ${data.source || "repo"} | tokens: ${data.estimated_tokens ?? "logged"} | verify: ${data.verification_status || "ok"}`;
-    el("explainBox").textContent = data.overview || "No overview.";
 
-    const def = [
-      "flowchart LR",
-      `  R["${clean(repo)}"]`,
-      ...state.stages.map((s, i) => `  S${i}["${clean(s.name)} (${s.files.length})"]`),
-      `  R --> S0`,
-      ...state.stages.slice(0, -1).map((_, i) => `  S${i} --> S${i + 1}`),
-    ].join("\n");
-    await renderMermaid("mainMermaid", def);
-    renderFlowButtons();
-    renderTree(data);
-    await renderSubflow();
+    const lines = [
+      "flowchart TD",
+      `  REPO["${sanitize(repo, 36)}"]`,
+      ...state.stages.map((s, i) => `  N${i}["${sanitize(s.name)} (${s.files.length})"]`),
+      `  REPO --> N0`,
+      ...state.stages.slice(0, -1).map((_, i) => `  N${i} --> N${i + 1}`),
+    ];
+    state.mermaidSource = lines.join("\n");
+    await renderMermaid("mermaidDiagram", state.mermaidSource);
+    renderStageStrip();
+    await renderDrill();
+
+    el("statusText").textContent = `${data.source || "ok"} · verify=${data.verification_status || "passed"}`;
+    el("metaText").textContent = `tokens=${data.estimated_tokens ?? "logged"} · modules=${(data.components || []).length}`;
   } catch (err) {
-    el("metaLine").textContent = `Error: ${err.message}`;
+    el("statusText").textContent = `error: ${err.message}`;
   }
 }
 
 async function runAi(mode) {
   const repo = el("repoInput").value.trim();
-  const st = state.stages.find((s) => s.id === state.activeStageId);
-  el("explainBox").textContent = "Loading AI explanation...";
+  const st = state.stages.find((s) => s.id === state.activeNodeId);
+  el("aiPanel").classList.add("open");
+  el("aiPanelTitle").textContent = mode === "summary" ? `Summary — ${repo}` : `Explain AI — ${st ? st.name : repo}`;
+  el("aiOutput").textContent = "loading...";
   try {
     const res = await fetch("/api/ask", {
       method: "POST",
@@ -226,62 +207,85 @@ async function runAi(mode) {
         component: mode === "summary" ? null : st?.name || null,
         question: mode === "summary"
           ? `Summarize ${repo} concisely.`
-          : `Explain ${st ? st.name + " flow in " : ""}${repo} concisely.`,
+          : `Explain ${st ? st.name + " in " : ""}${repo} and its connected flows.`,
       }),
     });
     const data = await res.json();
-    el("explainBox").textContent = data.answer || JSON.stringify(data, null, 2);
+    el("aiOutput").textContent = data.answer || JSON.stringify(data, null, 2);
   } catch (err) {
-    el("explainBox").textContent = `Error: ${err.message}`;
+    el("aiOutput").textContent = `Error: ${err.message}`;
   }
 }
 
-async function ask() {
+async function askQuestion() {
   const q = el("questionInput").value.trim();
   if (!q) return;
-  const st = state.stages.find((s) => s.id === state.activeStageId);
-  el("answerBox").textContent = "Asking...";
+  const repo = el("repoInput").value.trim();
+  const st = state.stages.find((s) => s.id === state.activeNodeId);
+  el("aiPanel").classList.add("open");
+  el("aiOutput").textContent = "asking...";
   try {
     const res = await fetch("/api/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repo: el("repoInput").value.trim(), component: st?.name || null, question: q }),
+      body: JSON.stringify({ repo, component: st?.name || null, question: q }),
     });
     const data = await res.json();
-    el("answerBox").textContent = data.answer || JSON.stringify(data, null, 2);
+    el("aiOutput").textContent = data.answer || JSON.stringify(data, null, 2);
   } catch (err) {
-    el("answerBox").textContent = `Error: ${err.message}`;
+    el("aiOutput").textContent = `Error: ${err.message}`;
   }
 }
 
-el("explainBtn").addEventListener("click", () => runExplain(false));
-el("dryRunBtn").addEventListener("click", () => runExplain(true));
-el("summaryBtn").addEventListener("click", () => runAi("summary"));
-el("explainAiBtn").addEventListener("click", () => runAi("explain"));
-el("askBtn").addEventListener("click", ask);
+el("repoForm").addEventListener("submit", (e) => { e.preventDefault(); generateDiagram(false); });
+el("dryRunBtn").addEventListener("click", () => generateDiagram(true));
+
+el("zoomInBtn").addEventListener("click", () => setZoom(state.zoom + 0.15));
+el("zoomOutBtn").addEventListener("click", () => setZoom(state.zoom - 0.15));
+el("zoomResetBtn").addEventListener("click", () => setZoom(1));
+
+el("copyCodeBtn").addEventListener("click", async () => {
+  if (!state.mermaidSource) return;
+  await navigator.clipboard?.writeText(state.mermaidSource);
+  el("statusText").textContent = "mermaid copied";
+});
+
+el("downloadSvgBtn").addEventListener("click", () => {
+  const svg = el("mermaidDiagram")?.querySelector("svg");
+  if (!svg) return;
+  const blob = new Blob([svg.outerHTML], { type: "image/svg+xml" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "diagram.svg";
+  a.click();
+  URL.revokeObjectURL(url);
+});
 
 el("homeBtn").addEventListener("click", () => goMain(true));
-el("closeSubflowBtn").addEventListener("click", () => goMain(true));
+el("closeDrillBtn").addEventListener("click", () => goMain(true));
 el("backBtn").addEventListener("click", async () => {
   if (state.historyIndex <= 0) return;
   state.historyIndex -= 1;
   const prev = state.history[state.historyIndex];
-  if (prev.stageId) await digIntoStage(prev.stageId, false);
+  if (prev.nodeId) await digIntoNode(prev.nodeId, false);
   else await goMain(false);
 });
-el("prevFlowBtn").addEventListener("click", () => {
-  const st = state.stages.find((s) => s.id === state.activeStageId);
-  if (st?.prevId) digIntoStage(st.prevId, true);
+el("prevNodeBtn").addEventListener("click", () => {
+  const st = state.stages.find((s) => s.id === state.activeNodeId);
+  if (st?.prevId) digIntoNode(st.prevId, true);
 });
-el("nextFlowBtn").addEventListener("click", () => {
-  const st = state.stages.find((s) => s.id === state.activeStageId);
-  if (st?.nextId) digIntoStage(st.nextId, true);
+el("nextNodeBtn").addEventListener("click", () => {
+  const st = state.stages.find((s) => s.id === state.activeNodeId);
+  if (st?.nextId) digIntoNode(st.nextId, true);
 });
 
-el("leftExpandBtn").addEventListener("click", () => { state.layoutMode = "left-full"; applyLayout(); });
-el("rightExpandBtn").addEventListener("click", () => { state.layoutMode = "right-full"; applyLayout(); });
-el("leftResetBtn").addEventListener("click", () => { state.layoutMode = "split"; applyLayout(); });
-el("rightResetBtn").addEventListener("click", () => { state.layoutMode = "split"; applyLayout(); });
+el("summaryBtn").addEventListener("click", () => runAi("summary"));
+el("explainAiBtn").addEventListener("click", () => runAi("explain"));
+el("drillAiBtn").addEventListener("click", () => runAi("explain"));
+el("qaToggleBtn").addEventListener("click", () => el("aiPanel").classList.toggle("open"));
+el("closeAiPanelBtn").addEventListener("click", () => el("aiPanel").classList.remove("open"));
+el("askBtn").addEventListener("click", askQuestion);
 
 syncNav();
-runExplain(false);
+generateDiagram(false);
