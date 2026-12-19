@@ -1,8 +1,8 @@
-const CACHE_KEY = "repo_explainer_arch_cache_v4";
+const CACHE_KEY = "repo_explainer_arch_cache_v5";
 
 const state = {
   data: null,
-  profile: "generic", // "spring-boot" | "react-mfe" | "python-api" | "generic"
+  profile: "generic",
   components: [],
   activeCompId: null,
   activeFile: null,
@@ -11,6 +11,11 @@ const state = {
   history: [{ compId: null, file: null }],
   historyIndex: 0,
   cache: {},
+  sourceCache: {},     // `${repo}::${ref}::${filePath}` -> { text, symbols }
+  traceSteps: [],      // [{ title, detail, targetCompId, targetFile, prompt }]
+  traceIndex: 0,
+  activeSymbols: [],   // [{ kind, group, name, line, file, calls, code }]
+  symbolFilter: "all",
 };
 
 const el = (id) => document.getElementById(id);
@@ -44,11 +49,32 @@ function sanitize(text, max = 32) {
     .slice(0, max);
 }
 
+function escapeHtml(text) {
+  return String(text || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function parseGithubRepo(repoSpec) {
+  const cleaned = String(repoSpec || "")
+    .trim()
+    .replace(/^https?:\/\/github\.com\//i, "")
+    .replace(/\.git$/i, "")
+    .replace(/\/+$/, "");
+  const parts = cleaned.split("/");
+  if (parts.length >= 2 && parts[0] && parts[1] && !cleaned.includes("\\") && !cleaned.startsWith(".")) {
+    return `${parts[0]}/${parts[1]}`;
+  }
+  return null;
+}
+
 function githubUrl(repoSpec, filePath, ref) {
-  const cleaned = String(repoSpec || "").trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
-  if (!cleaned.includes("/")) return null;
+  const gh = parseGithubRepo(repoSpec);
+  if (!gh) return null;
   const branch = (ref || "main").trim();
-  return `https://github.com/${cleaned}/blob/${encodeURIComponent(branch)}/${filePath}`;
+  return `https://github.com/${gh}/blob/${encodeURIComponent(branch)}/${filePath}`;
 }
 
 function syncNav() {
@@ -183,6 +209,117 @@ function buildComponents(data, profile) {
   });
 }
 
+/* ---------- Live Source Fetch & Symbol/Statement Analyzer ---------- */
+
+async function fetchRawFile(repoSpec, filePath, ref) {
+  const key = `${repoSpec}::${ref || "default"}::${filePath}`;
+  if (state.sourceCache[key]) return state.sourceCache[key];
+
+  const gh = parseGithubRepo(repoSpec);
+  if (!gh) return null;
+
+  const branches = ref ? [ref] : ["main", "master"];
+  for (const br of branches) {
+    try {
+      const url = `https://raw.githubusercontent.com/${gh}/${encodeURIComponent(br)}/${filePath}`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const text = await res.text();
+        const symbols = extractCodeSymbols(filePath, text);
+        const result = { text, symbols, branch: br };
+        state.sourceCache[key] = result;
+        return result;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+function extractCodeSymbols(filePath, text) {
+  const lines = String(text || "").split(/\r?\n/);
+  const symbols = [];
+  const fnNames = new Set();
+
+  // Pass 1: collect declared classes, endpoints, functions, methods
+  lines.forEach((rawLine, idx) => {
+    const line = rawLine.trim();
+    const ln = idx + 1;
+    if (!line || line.startsWith("//") || line.startsWith("#") || line.startsWith("*")) return;
+
+    // Endpoints / decorators / annotations
+    if (/^@(Get|Post|Put|Delete|Patch|Request)Mapping|^@RestController|^@Service|^@Repository|^@(app|router)\.(get|post|put|delete|patch)/i.test(line)) {
+      symbols.push({ kind: "endpoint", group: "cls", name: line.slice(0, 72), line: ln, file: filePath, calls: [], code: line });
+      return;
+    }
+
+    // Classes / Interfaces / Records
+    const clsMatch = line.match(/^(?:export\s+)?(?:public\s+|private\s+|protected\s+)?(?:abstract\s+|final\s+)?(class|interface|record|enum)\s+([A-Za-z0-9_]+)/);
+    if (clsMatch) {
+      symbols.push({ kind: clsMatch[1], group: "cls", name: `${clsMatch[1]} ${clsMatch[2]}`, line: ln, file: filePath, calls: [], code: line });
+      return;
+    }
+
+    // Python functions / methods
+    const pyFn = line.match(/^(?:async\s+)?def\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)/);
+    if (pyFn) {
+      fnNames.add(pyFn[1]);
+      symbols.push({ kind: "function", group: "fn", name: `${pyFn[1]}(${pyFn[2].slice(0, 34)})`, rawName: pyFn[1], line: ln, file: filePath, calls: [], code: line });
+      return;
+    }
+
+    // JS / TS functions
+    const jsFn = line.match(/^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)/);
+    if (jsFn) {
+      fnNames.add(jsFn[1]);
+      symbols.push({ kind: "function", group: "fn", name: `${jsFn[1]}(${jsFn[2].slice(0, 34)})`, rawName: jsFn[1], line: ln, file: filePath, calls: [], code: line });
+      return;
+    }
+
+    // Java / C# / TS methods
+    const javaFn = line.match(/^(?:public|private|protected)\s+(?:static\s+)?(?:final\s+)?[A-Za-z0-9_<>\[\],\s]+\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)\s*(?:throws\s+[A-Za-z0-9_,\s]+)?\{?/);
+    if (javaFn && !["if", "for", "while", "switch", "catch"].includes(javaFn[1])) {
+      fnNames.add(javaFn[1]);
+      symbols.push({ kind: "method", group: "fn", name: `${javaFn[1]}(${javaFn[2].slice(0, 34)})`, rawName: javaFn[1], line: ln, file: filePath, calls: [], code: line });
+      return;
+    }
+
+    // Conditions & Loops
+    if (/^(if|elif|else\s+if|switch|try|catch|except|for|while)\b/.test(line)) {
+      const kw = line.match(/^(if|elif|else\s+if|switch|try|catch|except|for|while)/)[1];
+      symbols.push({ kind: kw, group: "cond", name: line.slice(0, 76), line: ln, file: filePath, calls: [], code: line });
+      return;
+    }
+
+    // Key return / throw / raise statements
+    if (/^(return|throw|raise|await)\b/.test(line) && line.length > 8) {
+      const kw = line.match(/^(return|throw|raise|await)/)[1];
+      symbols.push({ kind: kw, group: "stmt", name: line.slice(0, 76), line: ln, file: filePath, calls: [], code: line });
+    }
+  });
+
+  // Pass 2: infer simple call connections inside functions/methods
+  const fnSymbols = symbols.filter((s) => s.group === "fn");
+  fnSymbols.forEach((fn, i) => {
+    const startIdx = fn.line;
+    const endIdx = i + 1 < fnSymbols.length ? fnSymbols[i + 1].line - 1 : Math.min(lines.length, fn.line + 45);
+    const body = lines.slice(startIdx, endIdx).join("\n");
+    const foundCalls = new Set();
+    const callRegex = /\b([A-Za-z_][A-Za-z0-9_]{2,})\s*\(/g;
+    let m;
+    while ((m = callRegex.exec(body)) !== null) {
+      const callee = m[1];
+      if (callee !== fn.rawName && !["if", "for", "while", "switch", "return", "catch", "print", "console", "len", "str", "int"].includes(callee)) {
+        if (fnNames.has(callee) || foundCalls.size < 4) foundCalls.add(callee);
+      }
+    }
+    fn.calls = Array.from(foundCalls).slice(0, 5);
+  });
+
+  return symbols.slice(0, 48);
+}
+
+/* ---------- Mermaid Builders ---------- */
+
 function buildHighLevelMermaid(repo, comps, profile) {
   const lines = ["flowchart LR"];
   const startLabel =
@@ -236,8 +373,7 @@ function buildComponentMermaid(comp, comps) {
   return { def: lines.join("\n"), clickMap };
 }
 
-function buildFileMermaid(comp, filePath, comps) {
-  const prev = comp.prevId ? comps.find((c) => c.id === comp.prevId) : null;
+function buildFileMermaid(comp, filePath, comps, symbols = []) {
   const next = comp.nextId ? comps.find((c) => c.id === comp.nextId) : null;
   const shortFile = sanitize(filePath.split("/").pop() || filePath, 28);
   const clickMap = {
@@ -247,19 +383,27 @@ function buildFileMermaid(comp, filePath, comps) {
 
   const lines = [
     "flowchart LR",
-    `  REPO["High-Level Map"] --> PARENT["${sanitize(comp.name, 24)}"]`,
+    `  REPO["High-Level Map"] --> PARENT["${sanitize(comp.name, 22)}"]`,
     `  PARENT --> FILE["${shortFile}"]`,
   ];
-  if (prev) {
-    lines.push(`  UP["<- ${sanitize(prev.name, 20)}"] -.-> FILE`);
-    clickMap.UP = { compId: prev.id, file: null };
-  }
+
+  const keyFns = symbols.filter((s) => s.group === "fn" || s.group === "cls").slice(0, 6);
+  keyFns.forEach((fn, idx) => {
+    const nid = `S${idx}`;
+    lines.push(`  FILE --> ${nid}["${sanitize(fn.name, 26)}"]`);
+    clickMap[nid] = { explainSymbol: fn };
+  });
+
   if (next) {
-    lines.push(`  FILE --> DN["${sanitize(next.name, 20)} ->"]`);
+    const tail = keyFns.length ? `S${keyFns.length - 1}` : "FILE";
+    lines.push(`  ${tail} --> DN["${sanitize(next.name, 20)} ->"]`);
     clickMap.DN = { compId: next.id, file: null };
   }
+
   return { def: lines.join("\n"), clickMap };
 }
+
+/* ---------- Code Graph & Cache ---------- */
 
 function buildCodeGraph(repo, comps, data, profile, existingGraph = null) {
   const nodes = {
@@ -319,6 +463,8 @@ function syncDropdownWithInputs() {
   el("cachedSelect").value = state.cache[key] ? key : "";
 }
 
+/* ---------- SVG Click Binding ---------- */
+
 function resolveClickTarget(nodeEl, clickMap = {}) {
   const rawId = nodeEl?.id || "";
   const match = rawId.match(/flowchart-(?:[A-Za-z0-9_]+-)?([A-Za-z0-9_]+)-\d+/);
@@ -359,7 +505,11 @@ function bindSvgNodeClicks(containerId, clickMap = {}) {
     nodeEl.style.cursor = "pointer";
     nodeEl.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      navigate(target.compId, target.file, true);
+      if (target.explainSymbol) {
+        askAgentAboutItem(target.explainSymbol);
+      } else {
+        navigate(target.compId, target.file, true);
+      }
     });
   });
 }
@@ -380,6 +530,339 @@ async function renderMermaid(id, def, clickMap = {}) {
   }
 }
 
+/* ---------- Step-by-Step Tracer & Symbol Explorer ---------- */
+
+function buildTraceSteps(comp, symbols = []) {
+  const repo = el("repoInput").value.trim();
+  const appType = profileLabel(state.profile);
+
+  // Level 1: High-level component-by-component execution trace
+  if (!comp) {
+    return state.components.map((c, idx) => ({
+      title: `${c.name} (${c.files.length} file(s))`,
+      detail: c.roleSummary,
+      targetCompId: c.id,
+      targetFile: null,
+      prompt: `Trace step ${idx + 1} (${c.name}) in this ${appType} app (${repo}): how does execution enter this component, what methods run, and what does it hand off next?`,
+    }));
+  }
+
+  // Level 3: File-level method / condition / statement execution trace
+  if (state.activeFile) {
+    if (symbols.length) {
+      return symbols.slice(0, 14).map((s) => ({
+        title: `[${s.kind}] ${s.name}`,
+        detail: `Line ${s.line}${s.calls.length ? ` · calls: ${s.calls.join(", ")}` : ""}`,
+        symbol: s,
+        prompt: `In ${state.activeFile} (line ${s.line}) of ${repo}, explain the exact purpose and runtime behavior of this ${s.kind}: \`${s.code}\`. What triggers it, what condition/logic does it evaluate, and what does it connect to?`,
+      }));
+    }
+    return [{
+      title: state.activeFile.split("/").pop() || state.activeFile,
+      detail: `Inside ${comp.name} — click Explain Step to trace its execution with AI`,
+      prompt: `Trace ${state.activeFile} inside ${comp.name} of ${repo} step by step: list its key functions, methods, conditions, and connections.`,
+    }];
+  }
+
+  // Level 2: Component-level trace (extracted functions/endpoints if fetched, else files)
+  const keySymbols = symbols.filter((s) => s.group === "fn" || s.group === "cls").slice(0, 10);
+  if (keySymbols.length) {
+    return keySymbols.map((s) => ({
+      title: `${s.name}`,
+      detail: `${s.file.split("/").pop()}:${s.line}${s.calls.length ? ` -> ${s.calls.join(", ")}` : ""}`,
+      targetCompId: comp.id,
+      targetFile: s.file,
+      symbol: s,
+      prompt: `Explain how ${s.kind} \`${s.code}\` in ${s.file} (line ${s.line}) works inside the ${comp.name} component of ${repo}, and how it connects to other functions/layers.`,
+    }));
+  }
+
+  return comp.files.slice(0, 10).map((fp) => ({
+    title: fp.split("/").pop() || fp,
+    detail: fp,
+    targetCompId: comp.id,
+    targetFile: fp,
+    prompt: `Explain how ${fp} functions inside ${comp.name} of ${repo}: its main methods, conditions, and connections.`,
+  }));
+}
+
+function renderTrace() {
+  const list = el("traceList");
+  const steps = state.traceSteps;
+  if (!steps.length) {
+    el("traceCounter").textContent = "0 / 0";
+    el("tracePrevBtn").disabled = true;
+    el("traceNextBtn").disabled = true;
+    el("traceExplainBtn").disabled = true;
+    list.innerHTML = `<li class="trace-step"><span class="trace-num">-</span><div><div class="trace-title">No trace steps available</div></div><span></span></li>`;
+    return;
+  }
+
+  state.traceIndex = Math.max(0, Math.min(state.traceIndex, steps.length - 1));
+  el("traceCounter").textContent = `${state.traceIndex + 1} / ${steps.length}`;
+  el("tracePrevBtn").disabled = state.traceIndex <= 0;
+  el("traceNextBtn").disabled = state.traceIndex >= steps.length - 1;
+  el("traceExplainBtn").disabled = false;
+
+  list.innerHTML = steps
+    .map((step, i) => `
+      <li class="trace-step ${i === state.traceIndex ? "active" : ""}" data-step="${i}">
+        <span class="trace-num">${i + 1}</span>
+        <div>
+          <div class="trace-title">${escapeHtml(step.title)}</div>
+          <div class="trace-detail">${escapeHtml(step.detail)}</div>
+        </div>
+        <button class="chip-btn trace-ask-btn" type="button" data-ask-step="${i}">Ask AI</button>
+      </li>
+    `)
+    .join("");
+
+  list.querySelectorAll(".trace-step").forEach((row) => {
+    row.addEventListener("click", (ev) => {
+      if (ev.target.closest(".trace-ask-btn")) return;
+      const idx = Number(row.dataset.step);
+      state.traceIndex = idx;
+      renderTrace();
+      const step = state.traceSteps[idx];
+      if (step?.symbol) {
+        askAgentAboutItem(step.symbol);
+      } else if (step?.prompt) {
+        runAgentPrompt(`step:${step.title}`, step.title, step.prompt);
+      }
+    });
+  });
+
+  list.querySelectorAll(".trace-ask-btn").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const idx = Number(btn.dataset.askStep);
+      state.traceIndex = idx;
+      renderTrace();
+      const step = state.traceSteps[idx];
+      if (step) runAgentPrompt(`step:${step.title}`, step.title, step.prompt);
+    });
+  });
+}
+
+function kindBadgeClass(group) {
+  if (group === "fn") return "kind-fn";
+  if (group === "cond") return "kind-cond";
+  if (group === "cls") return "kind-cls";
+  return "kind-stmt";
+}
+
+function renderSymbols() {
+  const list = el("symbolList");
+  const filtered = state.symbolFilter === "all"
+    ? state.activeSymbols
+    : state.activeSymbols.filter((s) => s.group === state.symbolFilter);
+
+  if (!filtered.length) {
+    list.innerHTML = `
+      <li class="symbol-item" id="fallbackExplainSymbols">
+        <div class="symbol-sig">No parsed ${state.symbolFilter === "all" ? "symbols" : state.symbolFilter} loaded for this view yet.</div>
+        <div class="symbol-meta">Click here or click "Explain with AI" to ask the agent to list functions, methods, conditions, and connections.</div>
+      </li>`;
+    el("fallbackExplainSymbols")?.addEventListener("click", explainWithAi);
+    return;
+  }
+
+  list.innerHTML = filtered
+    .map((s, idx) => `
+      <li class="symbol-item" data-sym="${idx}">
+        <div class="symbol-top">
+          <span class="kind-pill ${kindBadgeClass(s.group)}">${escapeHtml(s.kind)}</span>
+          <span class="symbol-meta">${escapeHtml(s.file.split("/").pop() || s.file)} : L${s.line}</span>
+        </div>
+        <div class="symbol-sig">${escapeHtml(s.name)}</div>
+        ${s.calls.length ? `<div class="symbol-meta">connects to -> ${escapeHtml(s.calls.join(", "))}</div>` : `<div class="symbol-meta">click to ask agent what this ${escapeHtml(s.kind)} does</div>`}
+      </li>
+    `)
+    .join("");
+
+  list.querySelectorAll(".symbol-item").forEach((item) => {
+    item.addEventListener("click", () => {
+      const sym = filtered[Number(item.dataset.sym)];
+      if (sym) askAgentAboutItem(sym);
+    });
+  });
+}
+
+function renderSourceCode(filePath, sourceObj) {
+  const box = el("sourceBox");
+  if (!filePath || !sourceObj?.text) {
+    box.style.display = "none";
+    return;
+  }
+  box.style.display = "grid";
+  const lines = sourceObj.text.split(/\r?\n/);
+  el("sourceTitle").textContent = `${filePath.split("/").pop()} — Click any line to ask AI`;
+  el("sourceMeta").textContent = `${lines.length} lines`;
+
+  const container = el("sourceLines");
+  container.innerHTML = lines
+    .slice(0, 220)
+    .map((line, i) => `
+      <div class="code-line" data-ln="${i + 1}">
+        <span class="code-ln">${i + 1}</span>
+        <span class="code-txt">${escapeHtml(line || " ")}</span>
+      </div>
+    `)
+    .join("");
+
+  container.querySelectorAll(".code-line").forEach((row) => {
+    row.addEventListener("click", () => {
+      const ln = Number(row.dataset.ln);
+      const code = lines[ln - 1]?.trim();
+      if (!code) return;
+      askAgentAboutItem({
+        kind: "statement",
+        group: "stmt",
+        name: code.slice(0, 70),
+        line: ln,
+        file: filePath,
+        code,
+        calls: [],
+      });
+    });
+  });
+}
+
+/* ---------- AI Agent Calls ---------- */
+
+async function runAgentPrompt(scope, badgeLabel, promptText) {
+  const repo = el("repoInput").value.trim();
+  const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
+  const comp = state.components.find((c) => c.id === state.activeCompId);
+
+  el("aiContextBadge").textContent = badgeLabel.slice(0, 32);
+  const cached = state.cache[key]?.graph?.notes?.[scope];
+  if (cached) {
+    el("aiOutput").textContent = cached;
+    return;
+  }
+
+  el("aiOutput").textContent = `Asking agent about ${badgeLabel}...`;
+  try {
+    const res = await fetch("/api/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo, component: comp?.name || null, question: promptText }),
+    });
+    const data = await res.json();
+    const answer = data.answer || JSON.stringify(data, null, 2);
+    el("aiOutput").textContent = answer;
+    recordGraphNote(key, scope, answer);
+  } catch (err) {
+    el("aiOutput").textContent = `Error: ${err.message}`;
+  }
+}
+
+function askAgentAboutItem(sym) {
+  const repo = el("repoInput").value.trim();
+  const appType = profileLabel(state.profile);
+  const scope = `sym:${sym.file}:L${sym.line}:${sym.kind}`;
+  const label = `${sym.kind} @ L${sym.line}`;
+  const prompt =
+    `In this ${appType} repository (${repo}), inspect file \`${sym.file}\` at line ${sym.line}:\n` +
+    `${sym.kind}: \`${sym.code}\`\n` +
+    `Explain clearly: (1) what is the exact use of this ${sym.kind}/statement, (2) what inputs or conditions trigger it, ` +
+    `(3) what functions/methods or components it connects to, and (4) what happens if it fails or changes.`;
+  runAgentPrompt(scope, label, prompt);
+}
+
+async function explainWithAi() {
+  const repo = el("repoInput").value.trim();
+  const appType = profileLabel(state.profile);
+  const comp = state.components.find((c) => c.id === state.activeCompId);
+  const scope = state.activeFile ? `file:${state.activeFile}` : comp ? `component:${comp.name}` : "overview";
+  const label = state.activeFile ? state.activeFile.split("/").pop() : comp ? comp.name : `${appType} overview`;
+
+  const prompt = state.activeFile
+    ? `Explain the complete functioning and execution flow of \`${state.activeFile}\` in this ${appType} app (${repo}): list its main functions, methods, key conditions/branches, instructions, and how they connect step by step.`
+    : comp
+      ? `Explain how the \`${comp.name}\` component works in this ${appType} app (${repo}): describe the end-to-end flow, key functions/methods/instructions across its files, and how they connect.`
+      : `Explain the end-to-end functioning and architecture flow of this ${appType} app (${repo}): walk through each component, its main entrypoints/methods, and how data flows between them.`;
+
+  await runAgentPrompt(scope, label, prompt);
+}
+
+async function askQuestion() {
+  const q = el("questionInput").value.trim();
+  if (!q) return;
+  const comp = state.components.find((c) => c.id === state.activeCompId);
+  const scope = `qa:${state.activeFile || comp?.name || "repo"}:${q.toLowerCase()}`;
+  const contextPrefix = state.activeFile
+    ? `Regarding file \`${state.activeFile}\` in component \`${comp?.name || ""}\`: `
+    : comp
+      ? `Regarding component \`${comp.name}\`: `
+      : "";
+  await runAgentPrompt(scope, "custom Q&A", `${contextPrefix}${q}`);
+}
+
+/* ---------- Inspector & Canvas Rendering ---------- */
+
+async function loadSymbolsForSelection(comp) {
+  const repo = el("repoInput").value.trim();
+  const ref = el("refInput").value.trim();
+  el("symbolStatus").textContent = "scanning code...";
+
+  if (state.activeFile) {
+    const src = await fetchRawFile(repo, state.activeFile, ref);
+    state.activeSymbols = src?.symbols || [];
+    el("symbolStatus").textContent = src
+      ? `${state.activeSymbols.length} item(s) · click any to ask AI`
+      : "local/private repo · click Explain with AI";
+    renderSourceCode(state.activeFile, src);
+    return src;
+  }
+
+  renderSourceCode(null, null);
+  const targetFiles = comp
+    ? comp.files.slice(0, 4)
+    : state.components.map((c) => c.files[0]).filter(Boolean).slice(0, 4);
+
+  const fetched = await Promise.all(targetFiles.map((fp) => fetchRawFile(repo, fp, ref)));
+  const combined = fetched.flatMap((res) => res?.symbols || []);
+  state.activeSymbols = combined.slice(0, 48);
+  el("symbolStatus").textContent = combined.length
+    ? `${state.activeSymbols.length} item(s) across ${targetFiles.length} file(s) · click any to ask AI`
+    : "click any step or Explain with AI";
+  return null;
+}
+
+function renderFilesList(comp) {
+  const repo = el("repoInput").value.trim();
+  const ref = el("refInput").value.trim();
+  const list = el("filesList");
+  const items = comp
+    ? comp.files.slice(0, 25).map((f) => ({ compId: comp.id, file: f }))
+    : state.components.flatMap((c) => c.files.slice(0, 5).map((f) => ({ compId: c.id, file: f }))).slice(0, 20);
+
+  if (!items.length) {
+    list.innerHTML = "<li>No files indexed.</li>";
+    return;
+  }
+
+  list.innerHTML = items
+    .map(({ compId, file }, idx) => {
+      const href = githubUrl(repo, file, ref);
+      return `
+        <li class="file-row">
+          <button class="file-link-btn" type="button" data-fidx="${idx}">${escapeHtml(file)}</button>
+          ${href ? `<a class="ext-link" href="${href}" target="_blank" rel="noreferrer">GitHub ↗</a>` : ""}
+        </li>`;
+    })
+    .join("");
+
+  list.querySelectorAll(".file-link-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = items[Number(btn.dataset.fidx)];
+      if (item) navigate(item.compId, item.file, true);
+    });
+  });
+}
+
 function renderInspector(activeDef) {
   const repo = el("repoInput").value.trim();
   const ref = el("refInput").value.trim();
@@ -389,50 +872,28 @@ function renderInspector(activeDef) {
   const appType = profileLabel(state.profile);
 
   el("codeSnippet").textContent = activeDef || state.mermaidCode || "";
+  renderFilesList(comp);
 
   if (!comp) {
     el("inspectorTitle").textContent = `${appType} Architecture`;
     el("inspectorScope").textContent = appType;
     el("prevNodeBtn").disabled = true;
     el("nextNodeBtn").disabled = true;
-    el("summaryText").textContent = notes.overview || state.data?.overview || "Repository architecture overview.";
-    el("connectionsList").innerHTML = state.components
-      .map((c) => `<li><strong>${c.name}</strong> (${c.files.length} file(s))</li>`)
-      .join("");
-    el("logicText").textContent =
-      `Detected app type: ${appType}\nFlow: ${state.components.map((c) => c.name).join(" -> ")}\n\nClick any component box to inspect its files and connected flow.`;
-    const allFiles = state.components.flatMap((c) => c.files).slice(0, 20);
-    el("filesList").innerHTML = allFiles.length
-      ? allFiles.map((f) => {
-          const href = githubUrl(repo, f, ref);
-          return href ? `<li><a href="${href}" target="_blank" rel="noreferrer">${f}</a></li>` : `<li>${f}</li>`;
-        }).join("")
-      : "<li>No files indexed.</li>";
-    el("aiOutput").textContent = notes.overview || `Click "Explain with AI" for a ${appType} architecture breakdown.`;
+    el("summaryText").textContent = notes.overview || state.data?.overview || "End-to-end repository flow.";
+    el("aiContextBadge").textContent = "overview";
+    el("aiOutput").textContent = notes.overview || `Click "Explain with AI", step through the trace, or click any function/statement to inspect it.`;
     return;
   }
-
-  const prevName = comp.prevId ? state.components[comp.index - 1]?.name : profileLabel(state.profile) + " Entry";
-  const nextName = comp.nextId ? state.components[comp.index + 1]?.name : "Exit";
 
   if (state.activeFile) {
     el("inspectorTitle").textContent = state.activeFile.split("/").pop() || state.activeFile;
     el("inspectorScope").textContent = `${appType} · ${comp.name}`;
     el("prevNodeBtn").disabled = !comp.prevId;
     el("nextNodeBtn").disabled = !comp.nextId;
-    el("summaryText").textContent = `File: ${state.activeFile}\nComponent: ${comp.name}\n${comp.roleSummary}`;
-    el("connectionsList").innerHTML = [
-      `<li><strong>Upstream:</strong> ${prevName}</li>`,
-      `<li><strong>Parent component:</strong> ${comp.name}</li>`,
-      `<li><strong>Downstream:</strong> ${nextName}</li>`,
-    ].join("");
-    el("logicText").textContent = "Click 'High-Level Map' or '<- Back' to return, or click 'Explain with AI' to analyze this file.";
-    const href = githubUrl(repo, state.activeFile, ref);
-    el("filesList").innerHTML = href
-      ? `<li><a href="${href}" target="_blank" rel="noreferrer">${state.activeFile} (Open on GitHub)</a></li>`
-      : `<li>${state.activeFile}</li>`;
+    el("summaryText").textContent = `${state.activeFile} — ${comp.roleSummary}`;
     const scope = `file:${state.activeFile}`;
-    el("aiOutput").textContent = notes[scope] || `Click "Explain with AI" to explain ${state.activeFile}.`;
+    el("aiContextBadge").textContent = state.activeFile.split("/").pop();
+    el("aiOutput").textContent = notes[scope] || `Click any function, condition, or code line below to ask the agent what it does.`;
     return;
   }
 
@@ -441,21 +902,9 @@ function renderInspector(activeDef) {
   el("prevNodeBtn").disabled = !comp.prevId;
   el("nextNodeBtn").disabled = !comp.nextId;
   el("summaryText").textContent = comp.roleSummary;
-  el("connectionsList").innerHTML = [
-    `<li><strong>Upstream caller:</strong> ${prevName}</li>`,
-    `<li><strong>Active component:</strong> ${comp.name} (${comp.files.length} file(s))</li>`,
-    `<li><strong>Downstream target:</strong> ${nextName}</li>`,
-  ].join("");
-  el("logicText").textContent =
-    "Click any file box inside the diagram to drill one level deeper, or use Prev / Next to move across the architecture.";
-  el("filesList").innerHTML = comp.files.length
-    ? comp.files.slice(0, 25).map((f) => {
-        const href = githubUrl(repo, f, ref);
-        return href ? `<li><a href="${href}" target="_blank" rel="noreferrer">${f}</a></li>` : `<li>${f}</li>`;
-      }).join("")
-    : "<li>No files in this component.</li>";
   const scope = `component:${comp.name}`;
-  el("aiOutput").textContent = notes[scope] || `Click "Explain with AI" to explain ${comp.name} and its connected flow.`;
+  el("aiContextBadge").textContent = comp.name;
+  el("aiOutput").textContent = notes[scope] || `Click "Explain with AI" or click any function/method/condition below to ask the agent.`;
 }
 
 async function renderCanvasForActiveState() {
@@ -464,25 +913,29 @@ async function renderCanvasForActiveState() {
   const tag = profileLabel(state.profile);
   setZoom(1);
 
+  const srcObj = await loadSymbolsForSelection(comp);
+  state.traceSteps = buildTraceSteps(comp, state.activeSymbols);
+  state.traceIndex = 0;
+
+  let activeDef = state.mermaidCode;
   if (!comp) {
     el("diagramTitle").textContent = `${repo} [${tag}] — High-Level Architecture`;
     await renderMermaid("mainMermaid", state.mermaidCode);
-    renderInspector(state.mermaidCode);
-    return;
-  }
-
-  if (state.activeFile) {
+  } else if (state.activeFile) {
     el("diagramTitle").textContent = `${repo} [${tag}] / ${comp.name} / ${state.activeFile.split("/").pop()}`;
-    const { def, clickMap } = buildFileMermaid(comp, state.activeFile, state.components);
-    await renderMermaid("mainMermaid", def, clickMap);
-    renderInspector(def);
-    return;
+    const built = buildFileMermaid(comp, state.activeFile, state.components, srcObj?.symbols || state.activeSymbols);
+    activeDef = built.def;
+    await renderMermaid("mainMermaid", built.def, built.clickMap);
+  } else {
+    el("diagramTitle").textContent = `${repo} [${tag}] / ${comp.name}`;
+    const built = buildComponentMermaid(comp, state.components);
+    activeDef = built.def;
+    await renderMermaid("mainMermaid", built.def, built.clickMap);
   }
 
-  el("diagramTitle").textContent = `${repo} [${tag}] / ${comp.name}`;
-  const { def, clickMap } = buildComponentMermaid(comp, state.components);
-  await renderMermaid("mainMermaid", def, clickMap);
-  renderInspector(def);
+  renderInspector(activeDef);
+  renderTrace();
+  renderSymbols();
 }
 
 async function navigate(compId, file = null, push = true) {
@@ -557,71 +1010,7 @@ async function generate(dryRun = false, forceRefresh = false) {
   }
 }
 
-async function explainWithAi() {
-  const repo = el("repoInput").value.trim();
-  const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
-  const comp = state.components.find((c) => c.id === state.activeCompId);
-  const scope = state.activeFile ? `file:${state.activeFile}` : comp ? `component:${comp.name}` : "overview";
-
-  const cached = state.cache[key]?.graph?.notes?.[scope];
-  if (cached) {
-    el("aiOutput").textContent = cached;
-    return;
-  }
-
-  el("aiOutput").textContent = "Generating AI explanation...";
-  try {
-    const res = await fetch("/api/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        repo,
-        component: comp?.name || null,
-        question: state.activeFile
-          ? `Explain ${state.activeFile} in this ${profileLabel(state.profile)} app (${repo}): role, key methods/classes, and connected flow.`
-          : comp
-            ? `Explain the ${comp.name} component in this ${profileLabel(state.profile)} app (${repo}): responsibilities, classes/methods, and request flow.`
-            : `Explain the high-level ${profileLabel(state.profile)} architecture of ${repo} end to end.`,
-      }),
-    });
-    const data = await res.json();
-    const answer = data.answer || JSON.stringify(data, null, 2);
-    el("aiOutput").textContent = answer;
-    recordGraphNote(key, scope, answer);
-  } catch (err) {
-    el("aiOutput").textContent = `Error: ${err.message}`;
-  }
-}
-
-async function askQuestion() {
-  const q = el("questionInput").value.trim();
-  if (!q) return;
-  const repo = el("repoInput").value.trim();
-  const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
-  const comp = state.components.find((c) => c.id === state.activeCompId);
-  const scope = `qa:${comp?.name || "repo"}:${q.toLowerCase()}`;
-
-  const cached = state.cache[key]?.graph?.notes?.[scope];
-  if (cached) {
-    el("aiOutput").textContent = cached;
-    return;
-  }
-
-  el("aiOutput").textContent = "Asking agent...";
-  try {
-    const res = await fetch("/api/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repo, component: comp?.name || null, question: q }),
-    });
-    const data = await res.json();
-    const answer = data.answer || JSON.stringify(data, null, 2);
-    el("aiOutput").textContent = answer;
-    recordGraphNote(key, scope, answer);
-  } catch (err) {
-    el("aiOutput").textContent = `Error: ${err.message}`;
-  }
-}
+/* ---------- Event Wiring ---------- */
 
 el("cachedSelect").addEventListener("change", async (e) => {
   const key = e.target.value;
@@ -652,6 +1041,7 @@ el("layerSelect").addEventListener("change", syncDropdownWithInputs);
 
 el("clearCacheBtn").addEventListener("click", () => {
   state.cache = {};
+  state.sourceCache = {};
   saveCache();
   refreshCachedDropdown("");
   el("statusText").textContent = "cache cleared";
@@ -684,6 +1074,7 @@ el("graphBtn").addEventListener("click", () => {
   const key = makeCacheKey(repo, el("refInput").value.trim(), el("layerSelect").value);
   const entry = state.cache[key];
   if (!entry?.graph) return;
+  el("aiContextBadge").textContent = "code graph";
   el("aiOutput").textContent = JSON.stringify({
     repo: entry.repo,
     profile: entry.profile,
@@ -695,11 +1086,38 @@ el("graphBtn").addEventListener("click", () => {
 });
 
 el("mermaidBtn").addEventListener("click", () => {
+  el("aiContextBadge").textContent = "mermaid";
   el("aiOutput").textContent = el("codeSnippet").textContent || state.mermaidCode;
 });
 
 el("explainAiBtn").addEventListener("click", explainWithAi);
 el("askBtn").addEventListener("click", askQuestion);
+
+el("tracePrevBtn").addEventListener("click", () => {
+  if (state.traceIndex <= 0) return;
+  state.traceIndex -= 1;
+  renderTrace();
+});
+el("traceNextBtn").addEventListener("click", () => {
+  if (state.traceIndex >= state.traceSteps.length - 1) return;
+  state.traceIndex += 1;
+  renderTrace();
+});
+el("traceExplainBtn").addEventListener("click", () => {
+  const step = state.traceSteps[state.traceIndex];
+  if (!step) return;
+  if (step.symbol) askAgentAboutItem(step.symbol);
+  else runAgentPrompt(`step:${step.title}`, step.title, step.prompt);
+});
+
+el("symbolFilters").querySelectorAll("button[data-filter]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    state.symbolFilter = btn.dataset.filter;
+    el("symbolFilters").querySelectorAll("button").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    renderSymbols();
+  });
+});
 
 el("homeBtn").addEventListener("click", () => navigate(null, null, true));
 el("backBtn").addEventListener("click", async () => {

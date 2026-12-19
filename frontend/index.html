@@ -16,6 +16,8 @@
       --accent: #38bdf8;
       --accent-soft: rgba(56, 189, 248, 0.14);
       --ok: #34d399;
+      --warn: #fbbf24;
+      --purple: #a78bfa;
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
@@ -30,7 +32,7 @@
       min-height: 100vh;
     }
     .wrap {
-      max-width: 1460px;
+      max-width: 1500px;
       margin: 0 auto;
       padding: 20px 22px 52px;
       display: grid;
@@ -90,14 +92,19 @@
     }
     button:disabled { opacity: 0.4; cursor: not-allowed; }
     .chip-btn { padding: 5px 10px; font-size: 12px; }
+    .chip-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: #bae6fd;
+    }
 
     .workspace {
       display: grid;
-      grid-template-columns: minmax(0, 1.45fr) minmax(390px, 0.92fr);
+      grid-template-columns: minmax(0, 1.32fr) minmax(430px, 1fr);
       gap: 14px;
       align-items: start;
     }
-    @media (max-width: 1060px) { .workspace { grid-template-columns: 1fr; } }
+    @media (max-width: 1100px) { .workspace { grid-template-columns: 1fr; } }
 
     .canvas {
       background: var(--surface);
@@ -196,6 +203,8 @@
       padding: 14px 16px;
       display: grid;
       gap: 12px;
+      max-height: 780px;
+      overflow: auto;
     }
     .badge {
       display: inline-block;
@@ -213,6 +222,13 @@
       border-radius: 10px;
       padding: 11px 12px;
       display: grid;
+      gap: 8px;
+    }
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
       gap: 6px;
     }
     .section-box h3 {
@@ -229,27 +245,175 @@
       color: var(--ink);
       white-space: pre-wrap;
     }
-    .conn-list {
-      margin: 0;
-      padding-left: 18px;
+
+    /* Step-by-step trace */
+    .trace-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .trace-counter {
       font-family: var(--mono);
-      font-size: 12px;
-      color: #cbd5e1;
+      font-size: 11.5px;
+      color: var(--muted);
+      padding: 0 4px;
+    }
+    .trace-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 6px;
+      max-height: 220px;
+      overflow: auto;
+    }
+    .trace-step {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      cursor: pointer;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .trace-step:hover { border-color: var(--line-strong); }
+    .trace-step.active {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.10);
+    }
+    .trace-num {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-radius: 999px;
+      width: 22px;
+      height: 22px;
+      display: grid;
+      place-items: center;
+    }
+    .trace-title { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+    .trace-detail { font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+    /* Interactive symbol / statement explorer */
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .symbol-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 6px;
+      max-height: 230px;
+      overflow: auto;
+    }
+    .symbol-item {
       display: grid;
       gap: 4px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      cursor: pointer;
+      transition: border-color 0.14s ease, background 0.14s ease;
     }
+    .symbol-item:hover {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.08);
+    }
+    .symbol-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .kind-pill {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      font-weight: 700;
+    }
+    .kind-fn { color: #38bdf8; background: rgba(56, 189, 248, 0.15); }
+    .kind-cond { color: #fbbf24; background: rgba(251, 191, 36, 0.15); }
+    .kind-cls { color: #a78bfa; background: rgba(167, 139, 250, 0.15); }
+    .kind-stmt { color: #34d399; background: rgba(52, 211, 153, 0.15); }
+    .symbol-sig {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #e2e8f0;
+      word-break: break-word;
+    }
+    .symbol-meta {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    /* Interactive source code lines */
+    .code-lines {
+      margin: 0;
+      padding: 6px;
+      background: #060911;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      max-height: 220px;
+      overflow: auto;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+    }
+    .code-line {
+      display: grid;
+      grid-template-columns: 38px 1fr;
+      gap: 8px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .code-line:hover { background: rgba(56, 189, 248, 0.14); }
+    .code-ln { color: #64748b; user-select: none; text-align: right; }
+    .code-txt { color: #e2e8f0; white-space: pre; overflow-x: auto; }
+
     .files {
       margin: 0;
       padding-left: 18px;
       font-family: var(--mono);
       font-size: 12px;
-      max-height: 150px;
+      max-height: 140px;
       overflow: auto;
       display: grid;
-      gap: 3px;
+      gap: 4px;
     }
-    .files a { color: var(--accent); text-decoration: none; }
-    .files a:hover { text-decoration: underline; }
+    .file-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .file-link-btn {
+      background: none;
+      border: none;
+      padding: 0;
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 12px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .file-link-btn:hover { text-decoration: underline; }
+    .ext-link { color: var(--muted); font-size: 11px; text-decoration: none; }
+    .ext-link:hover { color: var(--ink); text-decoration: underline; }
+
     .code-snippet {
       margin: 0;
       font-family: var(--mono);
@@ -260,7 +424,7 @@
       border: 1px solid var(--line);
       border-radius: 8px;
       padding: 10px;
-      max-height: 200px;
+      max-height: 180px;
       overflow: auto;
       white-space: pre-wrap;
     }
@@ -276,9 +440,17 @@
       border: 1px solid rgba(56, 189, 248, 0.28);
       border-radius: 8px;
       padding: 10px;
-      max-height: 220px;
+      max-height: 240px;
       overflow: auto;
       white-space: pre-wrap;
+    }
+    details summary {
+      cursor: pointer;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      font-weight: 700;
     }
   </style>
 </head>
@@ -288,7 +460,7 @@
       <div class="brand">
         <span class="brand-dot" aria-hidden="true"></span>
         <span class="brand-name">Repo Explainer</span>
-        <span class="brand-tag">High-level flow to low-level call graph</span>
+        <span class="brand-tag">Interactive architecture, execution tracer &amp; code explainer</span>
       </div>
       <div class="top-actions">
         <button id="backBtn" class="chip-btn" type="button" style="display:none;">&larr; Back</button>
@@ -337,7 +509,7 @@
 
         <footer class="foot">
           <span id="statusText" class="ok">ready</span>
-          <span id="metaText">click any component box to see low-level entrypoints, methods, and flow</span>
+          <span id="metaText">click any box in the diagram to inspect functioning, trace steps, and ask AI</span>
         </footer>
       </section>
 
@@ -356,38 +528,63 @@
 
         <div class="inspector-body">
           <div class="section-box">
-            <h3>Summary &amp; Role</h3>
+            <div class="section-head">
+              <h3>Functioning &amp; Step-by-Step Trace</h3>
+              <div class="trace-controls">
+                <button id="tracePrevBtn" class="chip-btn" type="button" disabled>&larr; Step</button>
+                <span class="trace-counter" id="traceCounter">0 / 0</span>
+                <button id="traceNextBtn" class="chip-btn" type="button" disabled>Step &rarr;</button>
+                <button id="traceExplainBtn" class="chip-btn" type="button" disabled>Explain Step</button>
+              </div>
+            </div>
             <p class="prose" id="summaryText">Loading repository architecture...</p>
+            <ol class="trace-list" id="traceList"></ol>
           </div>
 
           <div class="section-box">
-            <h3>Connected Entrypoints, Methods &amp; Functions</h3>
-            <ul class="conn-list" id="connectionsList"></ul>
+            <div class="section-head">
+              <h3>Functions, Methods, Conditions &amp; Statements</h3>
+              <span class="trace-counter" id="symbolStatus">click any item to ask AI</span>
+            </div>
+            <div class="filter-row" id="symbolFilters">
+              <button class="chip-btn active" type="button" data-filter="all">All</button>
+              <button class="chip-btn" type="button" data-filter="fn">Functions / Methods</button>
+              <button class="chip-btn" type="button" data-filter="cls">Classes / Endpoints</button>
+              <button class="chip-btn" type="button" data-filter="cond">Conditions / Loops</button>
+              <button class="chip-btn" type="button" data-filter="stmt">Returns / Calls</button>
+            </div>
+            <ul class="symbol-list" id="symbolList"></ul>
           </div>
 
           <div class="section-box">
-            <h3>Low-Level Flow &amp; Logic</h3>
-            <p class="prose" id="logicText">Click any box in the high-level diagram to inspect its low-level flow.</p>
+            <div class="section-head">
+              <h3>AI Agent Explanation &amp; Q&amp;A</h3>
+              <span class="badge" id="aiContextBadge">ready</span>
+            </div>
+            <div class="qa">
+              <input id="questionInput" type="text" placeholder="Ask about any method, condition, statement, or flow..." />
+              <button id="askBtn" class="chip-btn primary" type="button">Ask</button>
+            </div>
+            <pre class="ai-box" id="aiOutput">Click "Explain with AI", trace a step, or click any function/condition/statement above to ask the agent.</pre>
+          </div>
+
+          <div class="section-box" id="sourceBox" style="display:none;">
+            <div class="section-head">
+              <h3 id="sourceTitle">Interactive Source (Click any line to explain)</h3>
+              <span class="trace-counter" id="sourceMeta"></span>
+            </div>
+            <div class="code-lines" id="sourceLines"></div>
           </div>
 
           <div class="section-box">
-            <h3>Files in Component</h3>
+            <h3>Files in Selection</h3>
             <ul class="files" id="filesList"></ul>
           </div>
 
-          <div class="section-box">
-            <h3>Mermaid Flow Source</h3>
-            <pre class="code-snippet" id="codeSnippet"></pre>
-          </div>
-
-          <div class="section-box">
-            <h3>AI Explanation &amp; Q&amp;A</h3>
-            <div class="qa">
-              <input id="questionInput" type="text" placeholder="Ask about methods, entrypoints, or data flow..." />
-              <button id="askBtn" class="chip-btn primary" type="button">Ask</button>
-            </div>
-            <pre class="ai-box" id="aiOutput">Click "Explain with AI" to generate a deep explanation for the selected component.</pre>
-          </div>
+          <details class="section-box">
+            <summary>Mermaid Flow Source</summary>
+            <pre class="code-snippet" id="codeSnippet" style="margin-top:8px;"></pre>
+          </details>
         </div>
       </aside>
     </main>
