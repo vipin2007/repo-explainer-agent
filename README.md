@@ -47,3 +47,26 @@ uvicorn backend.app:app --reload --port 8080
 ```
 
 Open `http://127.0.0.1:8080`, enter a local folder path or `owner/repo`, and click any box to drill down in place.
+## Quick Start (macOS / Linux)
+
+```bash
+export GEMINI_API_KEY="YOUR_AI_STUDIO_API_KEY"
+export GEMINI_MODEL="gemini-3.5-flash-lite"
+
+# 1. Run automated eval / unit test suite
+pytest -q
+
+# 2. Dry-run the 5-node pipeline (0 LLM calls, 0 files written)
+python -m explainer --repo /path/to/spring-service --out docs --dry-run
+
+# 3. Launch the interactive architecture & code-flow UI
+uvicorn backend.app:app --reload --port 8080
+```
+
+## Contributing
+
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, running tests with `uv run pytest`, and pull request guidelines.
+
+## License
+
+This project is licensed under the MIT License — see [LICENSE](LICENSE) for details.
