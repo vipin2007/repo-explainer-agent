@@ -27,7 +27,11 @@ def run_gemini_preflight(repo_source: str, *, require_api_key: bool = True) -> P
     messages: list[str] = []
 
     local_path = Path(repo_source).expanduser()
-    is_github = "github.com" in repo_source or ("/" in repo_source and not local_path.exists())
+    is_github = "github.com" in repo_source or (
+        repo_source.count("/") == 1
+        and not repo_source.startswith(("/", ".", "~"))
+        and not local_path.exists()
+    )
     if is_github:
         checks["repo_source"] = True
     else:
